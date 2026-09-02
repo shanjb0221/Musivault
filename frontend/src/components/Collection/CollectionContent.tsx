@@ -1,6 +1,7 @@
 import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
+import axios from 'axios';
 import CollectionFilters from '../Collection/CollectionFilters';
 import CollectionTableView from '../Collection/Views/CollectionTableView';
 import CollectionGridView from '../Collection/Views/CollectionGridView';
@@ -11,14 +12,18 @@ import { useCollectionFilters } from '../../hooks/collection/useCollectionFilter
 import { useCollectionSort } from '../../hooks/collection/useCollectionSort';
 import { useCollectionStats } from '../../hooks/collection/useCollectionStats';
 import type { CollectionItem, LayoutType } from '../../types/collection.types';
+import type { CustomFieldDefinition } from '../../types/customFields.types';
+import { normalizeCustomFieldValues } from '../../types/customFields.types';
 import { hasActiveFormatVerificationIssue } from '../../utils/formatVerification';
 
 const SEARCH_STORAGE_KEY = 'musivault_collection_search';
 const LAYOUT_STORAGE_KEY = 'musivault_collection_layout';
 const VIEW_MODE_STORAGE_KEY = 'musivault_collection_view_mode';
 const COLLECTION_SCROLL_KEY = 'musivault_collection_scroll_y';
+const GRID_GROUP_STORAGE_KEY = 'musivault_collection_grid_group';
 
 type ViewMode = 'albums' | 'tracks';
+type GridGroupBy = 'artist' | `custom:${string}`;
 
 interface CollectionContentProps {
     collection: CollectionItem[];
@@ -58,6 +63,13 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         const stored = sessionStorage.getItem(VIEW_MODE_STORAGE_KEY);
         return (stored === 'albums' || stored === 'tracks') ? stored : 'albums';
     });
+    const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
+    const [customFieldsLoaded, setCustomFieldsLoaded] = useState(readOnly);
+    const [gridGroupBy, setGridGroupBy] = useState<GridGroupBy>(() => {
+        if (readOnly) return 'artist';
+        const stored = sessionStorage.getItem(GRID_GROUP_STORAGE_KEY);
+        return stored?.startsWith('custom:') || stored === 'artist' ? stored as GridGroupBy : 'artist';
+    });
 
     // Persist layout preference (only for authenticated users)
     useEffect(() => {
@@ -80,6 +92,32 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         }
     }, [viewMode, readOnly]);
 
+    useEffect(() => {
+        if (readOnly) return;
+        axios.get<CustomFieldDefinition[]>('/api/custom-fields', { withCredentials: true })
+            .then((response) => setCustomFields(response.data))
+            .catch((error) => console.error('Failed to load custom fields for grouping:', error))
+            .finally(() => setCustomFieldsLoaded(true));
+    }, [readOnly]);
+
+    const groupableFields = useMemo(
+        () => customFields.filter((field) => field.type === 'text'),
+        [customFields],
+    );
+
+    useEffect(() => {
+        if (readOnly || !customFieldsLoaded) return;
+        if (gridGroupBy !== 'artist' && !groupableFields.some((field) => `custom:${field._id}` === gridGroupBy)) {
+            setGridGroupBy('artist');
+        }
+    }, [customFieldsLoaded, gridGroupBy, groupableFields, readOnly]);
+
+    useEffect(() => {
+        if (!readOnly) {
+            sessionStorage.setItem(GRID_GROUP_STORAGE_KEY, gridGroupBy);
+        }
+    }, [gridGroupBy, readOnly]);
+
     // Custom hooks
     const { filters, setFilters, filteredCollection, groupedByArtist, clearFilters } = useCollectionFilters(collection, deferredSearchTerm);
     const { handleSort, getSortIcon, sortedCollection, resetSort } = useCollectionSort(filteredCollection);
@@ -88,6 +126,22 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         () => collection.reduce((count, item) => count + (hasActiveFormatVerificationIssue(item.formatVerification) ? 1 : 0), 0),
         [collection]
     );
+    const groupedGridItems = useMemo(() => {
+        if (gridGroupBy === 'artist') return groupedByArtist;
+
+        const fieldId = gridGroupBy.slice('custom:'.length);
+        const grouped = filteredCollection.reduce((groups, item) => {
+            const value = normalizeCustomFieldValues(item.customFields)[fieldId]?.trim() || t('collection.unsetGroup', 'Unassigned');
+            (groups[value] ||= []).push(item);
+            return groups;
+        }, Object.create(null) as Record<string, CollectionItem[]>);
+
+        return Object.fromEntries(
+            Object.entries(grouped)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([group, items]) => [group, items.sort((a, b) => a.album.title.localeCompare(b.album.title))]),
+        );
+    }, [filteredCollection, gridGroupBy, groupedByArtist, t]);
 
     const handleClearAll = () => {
         setSearchTerm('');
@@ -158,8 +212,26 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                         />
                     </div>
 
+                    {layout === 'grid' && !readOnly && (
+                        <div className="form-control mb-4 max-w-xs">
+                            <label className="label py-0.5">
+                                <span className="label-text text-xs">{t('collection.groupBy', 'Group by')}</span>
+                            </label>
+                            <select
+                                className="select select-bordered select-sm"
+                                value={gridGroupBy}
+                                onChange={(event) => setGridGroupBy(event.target.value as GridGroupBy)}
+                            >
+                                <option value="artist">{t('common.artist')}</option>
+                                {groupableFields.map((field) => (
+                                    <option key={field._id} value={`custom:${field._id}`}>{field.name}</option>
+                                ))}
+                            </select>
+                        </div>
+                    )}
+
                     {/* Main content */}
-                    {(layout === 'table' ? sortedCollection.length === 0 : Object.keys(groupedByArtist).length === 0) ? (
+                    {(layout === 'table' ? sortedCollection.length === 0 : Object.keys(layout === 'grid' ? groupedGridItems : groupedByArtist).length === 0) ? (
                         <div className="text-center py-20">
                             <h2 className="text-2xl font-semibold">{t('collection.noResults')}</h2>
                             <p className="mt-2 text-gray-400">{t('collection.tryAgain')}</p>
@@ -176,7 +248,7 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                             )}
                             {layout === 'grid' && (
                                 <CollectionGridView
-                                    groupedItems={groupedByArtist}
+                                    groupedItems={groupedGridItems}
                                     onItemClick={handleItemClick}
                                 />
                             )}

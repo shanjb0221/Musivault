@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { CollectionItem } from '../../../types/collection.types';
 import { getItemValue } from '../../../types/collection.types';
 import { getImageUrl } from '../../../utils/imageUrl';
+import { getCollectionItemCover } from '../../../utils/collectionCover';
 import FormatVerificationBadge from '../FormatVerificationBadge';
 import FormatColorBadge from '../FormatColorBadge';
 import { useCurrency } from '../../../hooks/useCurrency';
@@ -33,6 +34,7 @@ const CollectionListView: React.FC<CollectionListViewProps> = ({
                                     <th>{t('album.cover')}</th>
                                     <th>{t('common.album')}</th>
                                     <th>{t('common.format')}</th>
+                                    <th>{t('collection.catno', 'Catalog number')}</th>
                                     <th>{t('common.year')}</th>
                                     <th>{t('stats.value')}</th>
                                 </tr>
@@ -48,7 +50,7 @@ const CollectionListView: React.FC<CollectionListViewProps> = ({
                                             <div className="avatar">
                                                 <div className="w-12 h-12 rounded-lg">
                                                     <img
-                                                        src={getImageUrl(item.album.thumb || item.album.cover_image)}
+                                                        src={getImageUrl(getCollectionItemCover(item))}
                                                         alt={item.album.title}
                                                         loading="lazy"
                                                     />
@@ -73,7 +75,20 @@ const CollectionListView: React.FC<CollectionListViewProps> = ({
                                                 </div>
                                             )}
                                         </td>
-                                        <td>{item.album.year}</td>
+                                        <td>
+                                            {item.catno ? (
+                                                <span className="font-mono text-sm break-all">{item.catno}</span>
+                                            ) : (
+                                                <span className="text-base-content/30">—</span>
+                                            )}
+                                        </td>
+                                        <td>
+                                            {item.album.year ? (
+                                                <span className="badge badge-ghost badge-sm font-mono">{item.album.year}</span>
+                                            ) : (
+                                                <span className="text-base-content/30">{t('common.na')}</span>
+                                            )}
+                                        </td>
                                         <td>
                                             {(() => {
                                                 const val = getItemValue(item);

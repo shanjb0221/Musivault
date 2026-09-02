@@ -5,6 +5,8 @@ import { getItemValue } from '../../../types/collection.types';
 import FormatVerificationBadge from '../FormatVerificationBadge';
 import FormatColorBadge from '../FormatColorBadge';
 import { useCurrency } from '../../../hooks/useCurrency';
+import { getImageUrl } from '../../../utils/imageUrl';
+import { getCollectionItemCover } from '../../../utils/collectionCover';
 
 interface CollectionTableViewProps {
     items: CollectionItem[];
@@ -70,6 +72,7 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                         >
                             {t('common.format')} <SortIcon state={getSortIcon('format')} />
                         </th>
+                        <th>{t('collection.catno', 'Catalog number')}</th>
                         <th
                             className="cursor-pointer hover:bg-base-200"
                             onClick={() => onSort('year')}
@@ -101,7 +104,7 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                                 <div className="avatar">
                                     <div className="w-12 h-12 rounded-lg">
                                         <img
-                                            src={item.album.thumb || item.album.cover_image}
+                                            src={getImageUrl(getCollectionItemCover(item))}
                                             alt={item.album.title}
                                             loading="lazy"
                                         />
@@ -129,7 +132,20 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                                     </div>
                                 )}
                             </td>
-                            <td>{item.album.year || t('common.na')}</td>
+                            <td>
+                                {item.catno ? (
+                                    <span className="font-mono text-sm break-all">{item.catno}</span>
+                                ) : (
+                                    <span className="text-base-content/30">—</span>
+                                )}
+                            </td>
+                            <td>
+                                {item.album.year ? (
+                                    <span className="badge badge-ghost badge-sm font-mono">{item.album.year}</span>
+                                ) : (
+                                    <span className="text-base-content/30">{t('common.na')}</span>
+                                )}
+                            </td>
                             <td>{new Date(item.addedAt).toLocaleDateString('en-US')}</td>
                             <td>
                                 {(() => {
