@@ -1,12 +1,6 @@
 node_modules
-npm-debug.log
 dist
 .env
-.git
-.gitignore
-README.md
-*.md
-.vscode
-.idea
-coverage
-.nyc_output
+logs
+uploads
+npm-debug.log*
