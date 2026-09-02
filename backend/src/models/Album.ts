@@ -23,6 +23,7 @@ export interface IAlbum extends Document {
   styles: string[];
   tracklist: ITrack[];
   labels: ILabel[];
+  lastEditedBy?: mongoose.Types.ObjectId;
 }
 
 const trackSchema = new Schema<ITrack>({
@@ -77,7 +78,12 @@ const albumSchema = new Schema<IAlbum>({
     type: [labelSchema],
     default: [],
   },
-});
+  lastEditedBy: {
+    type: Schema.Types.ObjectId,
+    ref: "User",
+    default: null,
+  },
+}, { timestamps: true });
 
 const Album = mongoose.model<IAlbum>("Album", albumSchema);
 export default Album;

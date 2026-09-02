@@ -189,6 +189,15 @@ export async function getReleaseDetails(releaseId: string): Promise<CleanedRelea
         { useTokenAuth: true }
     );
 
+    const labels = data.labels?.map(l => ({
+        name: l.name,
+        catno: l.catno || ''
+    })) || [];
+    const catno = labels.find(label => label.catno && label.catno.toLowerCase() !== 'none')?.catno || '';
+    const isbn = data.identifiers
+        ?.find(identifier => /^(barcode|ean|upc)$/i.test(identifier.type) && identifier.value)
+        ?.value.replace(/[^0-9A-Za-z]/g, '') || '';
+
     return {
         discogsId: data.id,
         master_id: data.master_id,
@@ -196,6 +205,16 @@ export async function getReleaseDetails(releaseId: string): Promise<CleanedRelea
         artist: data.artists?.map(a => a.name).join(', ') || 'Unknown artist',
         year: data.year,
         cover_image: data.images?.find(img => img.type === 'primary')?.uri || data.images?.[0]?.uri || '',
+        thumb: data.images?.find(img => img.type === 'primary')?.uri150 || data.images?.[0]?.uri150 || '',
+        catno,
+        isbn,
+        images: (data.images || [])
+            .filter((image, index, images) => image.uri && images.findIndex(candidate => candidate.uri === image.uri) === index)
+            .map(image => ({
+                type: image.type,
+                url: image.uri,
+                thumbnailUrl: image.uri150 || image.uri,
+            })),
         styles: data.styles || [],
         availableFormats: data.formats?.map(f => ({
             name: f.name,
@@ -208,10 +227,7 @@ export async function getReleaseDetails(releaseId: string): Promise<CleanedRelea
             duration: t.duration || '',
             artist: t.artists?.map(a => a.name).join(', ') || ''
         })) || [],
-        labels: data.labels?.map(l => ({
-            name: l.name,
-            catno: l.catno || ''
-        })) || []
+        labels
     };
 }
 
@@ -273,7 +289,8 @@ export async function getMasterVersions(masterId: string): Promise<CleanedMaster
             label: v.label,
             country: v.country,
             released: v.released,
-            majorFormat: v.major_formats?.[0] || 'N/A'
+            majorFormat: v.major_formats?.[0] || 'N/A',
+            catno: v.catno || ''
         }))
     };
 }

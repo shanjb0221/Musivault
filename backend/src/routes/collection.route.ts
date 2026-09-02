@@ -19,7 +19,11 @@ import {
     getStyles,
     addManualAlbum,
     getCollectionSyncInfo,
-    syncItemPrice
+    syncItemPrice,
+    updateAlbumMetadata,
+    selectDiscogsCover,
+    uploadCollectionCover,
+    clearCollectionCover
 } from '../controllers/collection.controller';
 import protectRoute from '../middlewares/protectRoute.middleware';
 
@@ -40,7 +44,12 @@ const coverStorage = multer.diskStorage({
     },
     filename: (req, file, cb) => {
         const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-        cb(null, uniqueSuffix + path.extname(file.originalname));
+        const extension = {
+            'image/jpeg': '.jpg',
+            'image/png': '.png',
+            'image/webp': '.webp',
+        }[file.mimetype] || '';
+        cb(null, uniqueSuffix + extension);
     }
 });
 
@@ -57,6 +66,23 @@ const coverUpload = multer({
     }
 });
 
+const handleCoverUpload = (handler: (req: Request, res: Response) => Promise<void>) => {
+    return (req: Request, res: Response, next: NextFunction) => {
+        coverUpload.single('cover')(req, res, (err: any) => {
+            if (err instanceof multer.MulterError) {
+                if (err.code === 'LIMIT_FILE_SIZE') {
+                    return res.status(413).json({ message: 'Cover image is too large. Maximum size is 5 MB.' });
+                }
+                return res.status(400).json({ message: `Upload error: ${err.message}` });
+            }
+            if (err) {
+                return res.status(400).json({ message: err.message || 'Invalid file upload' });
+            }
+            handler(req, res).catch(next);
+        });
+    };
+};
+
 // CSV import endpoints (must be before /:itemId to avoid route conflicts)
 router.get('/template', protectRoute, downloadTemplate);
 router.post('/import', protectRoute, csvUpload.single('file'), importCollectionCSV);
@@ -70,22 +96,7 @@ router.get('/sync-info', protectRoute, getCollectionSyncInfo);
 
 // Manual album entry (must be before /:itemId to avoid route conflicts)
 // Wrap with error handler to catch MulterError (file too large, wrong type, etc.)
-router.post('/manual', protectRoute, (req: Request, res: Response, next: NextFunction) => {
-    coverUpload.single('cover')(req, res, (err: any) => {
-        if (err instanceof multer.MulterError) {
-            console.warn(`[ManualAlbum] Multer error: ${err.code} - ${err.message} (field: ${err.field})`);
-            if (err.code === 'LIMIT_FILE_SIZE') {
-                return res.status(413).json({ message: 'Cover image is too large. Maximum size is 5 MB.' });
-            }
-            return res.status(400).json({ message: `Upload error: ${err.message}` });
-        }
-        if (err) {
-            console.warn(`[ManualAlbum] Upload error: ${err.message}`);
-            return res.status(400).json({ message: err.message || 'Invalid file upload' });
-        }
-        next();
-    });
-}, addManualAlbum);
+router.post('/manual', protectRoute, handleCoverUpload(addManualAlbum));
 
 // Collection CRUD
 // Collection CRUD
@@ -93,6 +104,10 @@ router.post('/', protectRoute, addToCollection);
 router.get('/', protectRoute, getMyCollection);
 router.get('/:itemId', protectRoute, getCollectionItemById);
 router.put('/:itemId', protectRoute, updateCollectionItem);
+router.patch('/:itemId/album', protectRoute, updateAlbumMetadata);
+router.post('/:itemId/cover/discogs', protectRoute, selectDiscogsCover);
+router.post('/:itemId/cover/upload', protectRoute, handleCoverUpload(uploadCollectionCover));
+router.delete('/:itemId/cover', protectRoute, clearCollectionCover);
 router.post('/:itemId/ignore-format-alert', protectRoute, ignoreFormatVerificationAlert);
 router.post('/:itemId/restore-format-alert', protectRoute, restoreFormatVerificationAlert);
 router.post('/:itemId/sync-price', protectRoute, syncItemPrice);

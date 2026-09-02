@@ -8,6 +8,7 @@ export interface IImportLogEntry {
     inputFormat: string;
     inputReleaseId?: string;
     inputCatalogNumber?: string;
+    inputIsbn?: string;
     matchedArtist?: string;
     matchedAlbum?: string;
     matchedYear?: string;
@@ -37,6 +38,7 @@ const importLogEntrySchema = new Schema<IImportLogEntry>({
     inputFormat: { type: String, default: '' },
     inputReleaseId: { type: String },
     inputCatalogNumber: { type: String },
+    inputIsbn: { type: String },
     matchedArtist: { type: String },
     matchedAlbum: { type: String },
     matchedYear: { type: String },

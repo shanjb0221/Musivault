@@ -22,6 +22,14 @@ export interface IFormatVerification {
   ignoredAt?: Date | null;
 }
 
+export interface ICoverOverride {
+  source: 'discogs' | 'upload';
+  url: string;
+}
+
+export const PURCHASE_CURRENCIES = ['CNY', 'HKD', 'JPY', 'USD', 'EUR', 'GBP', 'CAD', 'AUD', 'CHF', 'KRW', 'TWD', 'SGD'] as const;
+export type PurchaseCurrency = typeof PURCHASE_CURRENCIES[number];
+
 export interface ICollectionItem extends Document {
   user: mongoose.Types.ObjectId;
   album: mongoose.Types.ObjectId;
@@ -34,6 +42,11 @@ export interface ICollectionItem extends Document {
   sleeveCondition?: string;
   priceCache?: IPriceCache;
   formatVerification?: IFormatVerification | null;
+  catno?: string;
+  isbn?: string;
+  purchasePrice?: number | null;
+  purchaseCurrency?: PurchaseCurrency | null;
+  coverOverride?: ICoverOverride | null;
   customFields?: Map<string, string>;
   addedAt: Date;
 }
@@ -61,6 +74,18 @@ const formatVerificationSchema = new Schema<IFormatVerification>({
   detectedDiscogsFormat: { type: String, default: null },
   checkedAt: { type: Date, default: null },
   ignoredAt: { type: Date, default: null },
+}, { _id: false });
+
+const coverOverrideSchema = new Schema<ICoverOverride>({
+  source: {
+    type: String,
+    enum: ['discogs', 'upload'],
+    required: true,
+  },
+  url: {
+    type: String,
+    required: true,
+  },
 }, { _id: false });
 
 const collectionItemSchema = new Schema<ICollectionItem>({
@@ -95,6 +120,33 @@ const collectionItemSchema = new Schema<ICollectionItem>({
     type: formatVerificationSchema,
     default: null,
   },
+  catno: {
+    type: String,
+    default: '',
+    trim: true,
+    maxlength: 100,
+  },
+  isbn: {
+    type: String,
+    default: '',
+    trim: true,
+    maxlength: 32,
+  },
+  purchasePrice: {
+    type: Number,
+    default: null,
+    min: 0,
+    max: 1000000000,
+  },
+  purchaseCurrency: {
+    type: String,
+    enum: PURCHASE_CURRENCIES,
+    default: null,
+  },
+  coverOverride: {
+    type: coverOverrideSchema,
+    default: null,
+  },
   customFields: {
     type: Map,
     of: String,
@@ -105,6 +157,9 @@ const collectionItemSchema = new Schema<ICollectionItem>({
     default: Date.now,
   },
 });
+
+collectionItemSchema.index({ user: 1, catno: 1 });
+collectionItemSchema.index({ user: 1, isbn: 1 });
 
 const CollectionItem = mongoose.model<ICollectionItem>(
   "CollectionItem",

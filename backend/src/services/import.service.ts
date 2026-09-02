@@ -37,6 +37,7 @@ export interface CsvRow {
     format?: 'Vinyl' | 'CD';
     releaseId?: string;
     catalogNumber?: string;
+    isbn?: string;
     mediaCondition?: string;
     sleeveCondition?: string;
 }
@@ -102,6 +103,9 @@ export async function parseCsvBuffer(buffer: Buffer): Promise<CsvRow[]> {
         const catnoRaw = mapped['catno'] || mapped['catalog_number'] || mapped['catalognumber'] || mapped['catalog number'] || mapped['cat_no'] || '';
         const catalogNumber = catnoRaw.toString().trim() || undefined;
 
+        const isbnRaw = mapped['isbn'] || mapped['isbn_10'] || mapped['isbn10'] || mapped['isbn_13'] || mapped['isbn13'] || '';
+        const isbn = isbnRaw.toString().trim() || undefined;
+
         // Extract condition fields
         const mediaConditionRaw = mapped['media_condition'] || mapped['mediacondition'] || mapped['media condition'] || mapped['media'] || '';
         const mediaCondition = mediaConditionRaw.toString().trim() || undefined;
@@ -116,6 +120,7 @@ export async function parseCsvBuffer(buffer: Buffer): Promise<CsvRow[]> {
             format: normalizeType(mapped['format']),
             releaseId,
             catalogNumber,
+            isbn,
             mediaCondition,
             sleeveCondition
         };
@@ -217,7 +222,9 @@ export async function processImportRow(
         album: album._id,
         format: { name: format, descriptions: [], text: format },
         mediaCondition: row.mediaCondition || null,
-        sleeveCondition: row.sleeveCondition || null
+        sleeveCondition: row.sleeveCondition || null,
+        catno: row.catalogNumber || '',
+        isbn: row.isbn || '',
     });
     await newItem.save();
     console.log(`[Import] Added to collection: ${album.title} (${format})`);
@@ -287,6 +294,7 @@ async function processImportBackground(
             inputFormat: row.format || '',
             inputReleaseId: row.releaseId,
             inputCatalogNumber: row.catalogNumber,
+            inputIsbn: row.isbn,
             status: 'failed'
         };
 

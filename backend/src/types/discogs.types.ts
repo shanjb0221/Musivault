@@ -39,17 +39,29 @@ export interface DiscogsLabel {
     catno?: string;
 }
 
+export interface DiscogsIdentifier {
+    type: string;
+    value: string;
+}
+
+export interface DiscogsImage {
+    type: string;
+    uri: string;
+    uri150?: string;
+}
+
 export interface DiscogsReleaseResponse {
     id: number;
     master_id?: number;
     title: string;
     artists: { name: string }[];
     year: string;
-    images: { type: string; uri: string; uri150?: string }[];
+    images: DiscogsImage[];
     formats: DiscogsFormat[];
     styles?: string[];
     tracklist?: DiscogsTrack[];
     labels?: DiscogsLabel[];
+    identifiers?: DiscogsIdentifier[];
 }
 
 // ===== Master/Versions =====
@@ -69,6 +81,7 @@ export interface DiscogsVersion {
     country: string;
     released: string;
     major_formats: string[];
+    catno?: string;
 }
 
 export interface DiscogsMasterVersionsResponse {
@@ -115,6 +128,14 @@ export interface CleanedReleaseDetails {
     artist: string;
     year: string;
     cover_image: string;
+    thumb: string;
+    catno: string;
+    isbn: string;
+    images: {
+        type: string;
+        url: string;
+        thumbnailUrl: string;
+    }[];
     styles: string[];
     availableFormats: {
         name: string;
@@ -147,6 +168,7 @@ export interface CleanedMasterVersions {
         country: string;
         released: string;
         majorFormat: string;
+        catno: string;
     }[];
 }
 
