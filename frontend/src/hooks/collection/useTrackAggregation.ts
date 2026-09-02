@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import type { CollectionItem } from '../../types/collection.types';
+import { getCollectionItemCover } from '../../utils/collectionCover';
 
 export interface AlbumReference {
     collectionItemId: string;
@@ -42,8 +43,8 @@ export function useTrackAggregation(collection: CollectionItem[]): AggregatedTra
                     title: album.title,
                     artist: album.artist,
                     year: album.year,
-                    cover_image: album.cover_image,
-                    thumb: album.thumb,
+                    cover_image: getCollectionItemCover(item),
+                    thumb: '',
                 };
 
                 if (trackMap.has(key)) {

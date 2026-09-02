@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CircleAlert, RefreshCw } from 'lucide-react';
+import { ArrowLeft, CircleAlert, Image as ImageIcon, Pencil, RefreshCw } from 'lucide-react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import axios from 'axios';
 import { useTranslation } from 'react-i18next';
@@ -11,6 +11,7 @@ import type { AlbumDetails } from '../components/Modal/AddAlbumVersionModal';
 import { MEDIA_CONDITIONS, SLEEVE_CONDITIONS } from '../components/Modal/ConditionModal';
 import { useCollectionData } from '../hooks/collection/useCollectionData';
 import { getImageUrl } from '../utils/imageUrl';
+import { getCollectionItemCover } from '../utils/collectionCover';
 import { getFormatVerificationMessage, hasActiveFormatVerificationIssue, hasIgnoredFormatVerificationIssue } from '../utils/formatVerification';
 import { SPOTIFY_BUTTON_STYLE, DISCOGS_BUTTON_STYLE } from '../utils/brandColors';
 import FormatVerificationBadge from '../components/Collection/FormatVerificationBadge';
@@ -18,6 +19,10 @@ import FormatColorBadge from '../components/Collection/FormatColorBadge';
 import CustomFieldsEditor from '../components/Collection/CustomFieldsEditor';
 import SpecRow from '../components/Collection/SpecRow';
 import { useCurrency } from '../hooks/useCurrency';
+import CollectionIdentifiersEditor from '../components/Collection/CollectionIdentifiersEditor';
+import PurchasePriceEditor from '../components/Collection/PurchasePriceEditor';
+import AlbumMetadataEditor from '../components/Collection/AlbumMetadataEditor';
+import CoverEditorModal from '../components/Collection/CoverEditorModal';
 
 interface PreferencesResponse {
     enableConditionGrading: boolean;
@@ -41,6 +46,8 @@ const AlbumDetailPage: React.FC = () => {
     const [isOpeningRematch, setIsOpeningRematch] = useState(false);
     const [isIgnoringFormatAlert, setIsIgnoringFormatAlert] = useState(false);
     const [isRestoringFormatAlert, setIsRestoringFormatAlert] = useState(false);
+    const [isCoverEditorOpen, setIsCoverEditorOpen] = useState(false);
+    const [isMetadataEditorOpen, setIsMetadataEditorOpen] = useState(false);
     const { formatValue } = useCurrency();
     const backTarget = (location.state as AlbumDetailLocationState | null)?.backTo || '/app/collection';
 
@@ -162,6 +169,11 @@ const AlbumDetailPage: React.FC = () => {
         });
     };
 
+    const handleItemUpdated = (updatedItem: CollectionItem) => {
+        setItem(updatedItem);
+        void refreshCollection();
+    };
+
     if (loading) {
         return (
             <div className="flex justify-center items-center min-h-screen">
@@ -247,11 +259,22 @@ const AlbumDetailPage: React.FC = () => {
             <div className="flex flex-col lg:flex-row gap-8 sm:border sm:border-base-300 sm:p-6">
                 {/* Cover column */}
                 <div className="flex-shrink-0 lg:w-60 flex flex-col gap-4">
-                    <img
-                        src={getImageUrl(album.cover_image || '/placeholder-album.svg')}
-                        alt={album.title}
-                        className="w-full aspect-square object-cover border border-base-300"
-                    />
+                    <div className="relative">
+                        <img
+                            src={getImageUrl(getCollectionItemCover(item))}
+                            alt={album.title}
+                            className="w-full aspect-square object-cover border border-base-300"
+                        />
+                        <button
+                            className="btn btn-sm btn-circle absolute right-2 bottom-2 h-8 min-h-8 w-8 min-w-8 bg-base-100/90 tooltip tooltip-left"
+                            onClick={() => setIsCoverEditorOpen(true)}
+                            title={t('album.editCover', 'Edit cover')}
+                            data-tip={t('album.editCover', 'Edit cover')}
+                            aria-label={t('album.editCover', 'Edit cover')}
+                        >
+                            <ImageIcon size={16} className="shrink-0" />
+                        </button>
+                    </div>
 
                     <div className="flex gap-2">
                         {spotifyUrl && (
@@ -345,7 +368,18 @@ const AlbumDetailPage: React.FC = () => {
                         </div>
                     )}
 
-                    <h1 className="text-4xl md:text-5xl font-bold mb-2">{album.title}</h1>
+                    <div className="flex items-start gap-2 mb-2">
+                        <h1 className="text-4xl md:text-5xl font-bold">{album.title}</h1>
+                        <button
+                            className="btn btn-ghost btn-sm btn-circle shrink-0 mt-1 tooltip tooltip-top"
+                            onClick={() => setIsMetadataEditorOpen(true)}
+                            title={t('album.editMetadata', 'Edit release metadata')}
+                            data-tip={t('album.editMetadata', 'Edit release metadata')}
+                            aria-label={t('album.editMetadata', 'Edit release metadata')}
+                        >
+                            <Pencil size={16} />
+                        </button>
+                    </div>
                     <h2 className="text-2xl md:text-3xl text-base-content/70 mb-3">{stripArtistSuffix(album.artist)}</h2>
 
                     {(item.format.text || (item.format.descriptions && item.format.descriptions.length > 0)) && (
@@ -385,6 +419,8 @@ const AlbumDetailPage: React.FC = () => {
                         {genres.length > 0 && (
                             <SpecRow label={t('album.genres')}>{genres.join(' · ')}</SpecRow>
                         )}
+                        <CollectionIdentifiersEditor item={item} onUpdated={handleItemUpdated} />
+                        <PurchasePriceEditor item={item} onUpdated={handleItemUpdated} />
                         <CustomFieldsEditor
                             itemId={item._id}
                             values={item.customFields}
@@ -469,6 +505,18 @@ const AlbumDetailPage: React.FC = () => {
                     </div>
                 </div>
             </div>
+            <CoverEditorModal
+                item={item}
+                isOpen={isCoverEditorOpen}
+                onClose={() => setIsCoverEditorOpen(false)}
+                onUpdated={handleItemUpdated}
+            />
+            <AlbumMetadataEditor
+                item={item}
+                isOpen={isMetadataEditorOpen}
+                onClose={() => setIsMetadataEditorOpen(false)}
+                onUpdated={handleItemUpdated}
+            />
         </div>
     );
 };

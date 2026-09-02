@@ -19,6 +19,7 @@ interface MasterVersion {
     country: string;
     released: string;
     majorFormat: string;
+    catno: string;
 }
 interface VersionsPageData {
     masterTitle: string;
@@ -37,6 +38,11 @@ interface AddedAlbumInfo {
 
 interface PreferencesResponse {
     enableConditionGrading: boolean;
+}
+
+interface CopyIdentifiers {
+    catno: string;
+    isbn: string;
 }
 
 const VERSIONS_PER_PAGE = 5;
@@ -78,6 +84,7 @@ const MasterPage: React.FC = () => {
     const [showConditionModal, setShowConditionModal] = useState<boolean>(false);
     const [pendingFormat, setPendingFormat] = useState<FormatDetails | null>(null);
     const [pendingAlbum, setPendingAlbum] = useState<AlbumDetails | null>(null);
+    const [pendingIdentifiers, setPendingIdentifiers] = useState<CopyIdentifiers>({ catno: '', isbn: '' });
 
     useEffect(() => {
         window.scrollTo(0, 0);
@@ -219,16 +226,17 @@ const MasterPage: React.FC = () => {
         }
     };
 
-    const handleConfirmAdd = () => {
+    const handleConfirmAdd = (identifiers: CopyIdentifiers) => {
         setShowConfirmModal(false);
         if (!confirmAlbum || !confirmFormat) return;
+        setPendingIdentifiers(identifiers);
 
         if (conditionGradingEnabled) {
             setPendingFormat(confirmFormat);
             setPendingAlbum(confirmAlbum);
             setShowConditionModal(true);
         } else {
-            addToCollection(confirmAlbum, confirmFormat, null, null);
+            addToCollection(confirmAlbum, confirmFormat, null, null, identifiers);
         }
         setConfirmAlbum(null);
         setConfirmFormat(null);
@@ -243,14 +251,14 @@ const MasterPage: React.FC = () => {
     const handleConditionConfirm = (mediaCondition: string | null, sleeveCondition: string | null) => {
         setShowConditionModal(false);
         if (pendingFormat && pendingAlbum) {
-            addToCollection(pendingAlbum, pendingFormat, mediaCondition, sleeveCondition);
+            addToCollection(pendingAlbum, pendingFormat, mediaCondition, sleeveCondition, pendingIdentifiers);
         }
     };
 
     const handleConditionSkip = () => {
         setShowConditionModal(false);
         if (pendingFormat && pendingAlbum) {
-            addToCollection(pendingAlbum, pendingFormat, null, null);
+            addToCollection(pendingAlbum, pendingFormat, null, null, pendingIdentifiers);
         }
     };
 
@@ -258,7 +266,8 @@ const MasterPage: React.FC = () => {
         album: AlbumDetails,
         format: FormatDetails,
         mediaCondition: string | null,
-        sleeveCondition: string | null
+        sleeveCondition: string | null,
+        identifiers: CopyIdentifiers
     ) => {
         setIsSubmitting(true);
         try {
@@ -266,7 +275,8 @@ const MasterPage: React.FC = () => {
                 ...album,
                 format,
                 mediaCondition,
-                sleeveCondition
+                sleeveCondition,
+                ...identifiers,
             }, { withCredentials: true });
             toastService.success(t('common.addedSuccess', { title: album.title }));
             setAddedAlbum({
@@ -275,6 +285,7 @@ const MasterPage: React.FC = () => {
             });
             setPendingFormat(null);
             setPendingAlbum(null);
+            setPendingIdentifiers({ catno: '', isbn: '' });
         } catch (err: any) {
             toastService.error(err.response?.data?.message || t('app.error'));
         } finally {
@@ -421,7 +432,7 @@ const MasterPage: React.FC = () => {
                                     <div className="flex flex-col gap-2 pl-2 border-l-2 border-base-300/50">
                                         {(() => {
                                             let isGroupLoading = false;
-                                            const uniqueFormatsMap = new Map();
+                                            const releaseFormats: { details: AlbumDetails; format: FormatDetails; version: MasterVersion }[] = [];
 
                                             group.versions.forEach(version => {
                                                 if (loadingReleaseIds.has(version.id)) {
@@ -430,10 +441,7 @@ const MasterPage: React.FC = () => {
                                                 const details = releaseDetailsCache.get(version.id);
                                                 if (details && details.availableFormats) {
                                                     details.availableFormats.forEach(format => {
-                                                        const key = `${format.text || ''}|${(format.descriptions || []).join(',')}`;
-                                                        if (!uniqueFormatsMap.has(key)) {
-                                                            uniqueFormatsMap.set(key, { details, format, versionId: version.id });
-                                                        }
+                                                        releaseFormats.push({ details, format, version });
                                                     });
                                                 }
                                             });
@@ -447,14 +455,11 @@ const MasterPage: React.FC = () => {
                                                 );
                                             }
 
-                                            const uniqueFormats = Array.from(uniqueFormatsMap.values());
-
-                                            if (uniqueFormats.length === 0) {
+                                            if (releaseFormats.length === 0) {
                                                 return null;
                                             }
 
-                                            return uniqueFormats.map((item, index) => {
-                                                const { details, format, versionId } = item;
+                                            return releaseFormats.map(({ details, format, version }, index) => {
                                                 
                                                 const descStr = format.descriptions?.join(', ') || '';
                                                 const displayTitle = format.text || descStr || format.name;
@@ -462,7 +467,7 @@ const MasterPage: React.FC = () => {
 
                                                 return (
                                                     <button
-                                                        key={`${versionId}-fmt-${index}`}
+                                                        key={`${version.id}-fmt-${index}`}
                                                         className="btn btn-sm border border-base-300 bg-transparent hover:border-primary/50 hover:bg-transparent normal-case justify-start text-left group transition-all w-full h-auto py-2 px-3 relative overflow-hidden"
                                                         onClick={() => details && handleFormatClick(details, format)}
                                                         disabled={isSubmitting}
@@ -488,6 +493,20 @@ const MasterPage: React.FC = () => {
                                                                 <span className="text-xs break-words whitespace-normal leading-tight mt-0.5 text-base-content/80 font-medium min-h-[1rem]">
                                                                     {displaySubtitle || '\u00A0'}
                                                                 </span>
+                                                                {(details.catno || version.catno || details.isbn) && (
+                                                                    <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] font-mono text-base-content/70">
+                                                                        {(details.catno || version.catno) && (
+                                                                            <span className="badge badge-ghost badge-sm max-w-full break-all normal-case">
+                                                                                {t('collection.catno', 'Catalog number')}: {details.catno || version.catno}
+                                                                            </span>
+                                                                        )}
+                                                                        {details.isbn && (
+                                                                            <span className="badge badge-ghost badge-sm max-w-full break-all normal-case">
+                                                                                ISBN: {details.isbn}
+                                                                            </span>
+                                                                        )}
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         </div>
                                                     </button>

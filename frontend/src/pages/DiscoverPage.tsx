@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { Users, Music, Mic, Lock, Calendar, Ticket, AlertCircle } from 'lucide-react';
 import { getImageUrl } from '../utils/imageUrl';
+import { getCollectionItemCover } from '../utils/collectionCover';
 import PublicAlbumModal from '../components/Modal/PublicAlbumModal';
 import type { CollectionItem } from '../types/collection.types';
 
@@ -125,7 +126,7 @@ const DiscoverPage: React.FC = () => {
                                             >
                                                 <figure className="aspect-square relative overflow-hidden rounded-t-xl">
                                                     <img 
-                                                        src={getImageUrl(item.album?.cover_image || "/placeholder-album.svg")} 
+                                                        src={getImageUrl(getCollectionItemCover(item))}
                                                         alt={item.album?.title} 
                                                         className="object-cover w-full h-full" 
                                                     />
@@ -205,4 +206,3 @@ const DiscoverPage: React.FC = () => {
 };
 
 export default DiscoverPage;
-

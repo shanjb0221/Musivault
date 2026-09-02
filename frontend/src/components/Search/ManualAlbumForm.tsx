@@ -2,7 +2,8 @@ import React, { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import axios from 'axios';
 import { toastService } from '../../utils/toast';
-import { Upload, X, Music } from 'lucide-react';
+import { Upload, X, Music, ScanBarcode } from 'lucide-react';
+import BarcodeScannerModal from '../Modal/BarcodeScannerModal';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
@@ -15,9 +16,12 @@ const ManualAlbumForm: React.FC = () => {
     const [artist, setArtist] = useState('');
     const [year, setYear] = useState('');
     const [format, setFormat] = useState(FORMATS[0]);
+    const [catno, setCatno] = useState('');
+    const [isbn, setIsbn] = useState('');
     const [coverFile, setCoverFile] = useState<File | null>(null);
     const [coverPreview, setCoverPreview] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [isScannerOpen, setIsScannerOpen] = useState(false);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -58,6 +62,8 @@ const ManualAlbumForm: React.FC = () => {
             formData.append('artist', artist.trim());
             formData.append('year', year.trim());
             formData.append('format', format);
+            formData.append('catno', catno.trim());
+            formData.append('isbn', isbn.trim());
             if (coverFile) {
                 formData.append('cover', coverFile);
             }
@@ -76,6 +82,8 @@ const ManualAlbumForm: React.FC = () => {
             setArtist('');
             setYear('');
             setFormat(FORMATS[0]);
+            setCatno('');
+            setIsbn('');
             setCoverFile(null);
             setCoverPreview(null);
             if (fileInputRef.current) {
@@ -94,7 +102,8 @@ const ManualAlbumForm: React.FC = () => {
     };
 
     return (
-        <form onSubmit={handleSubmit} className="max-w-xl mx-auto">
+        <>
+            <form onSubmit={handleSubmit} className="max-w-xl mx-auto">
             <div className="card bg-base-200 shadow-xl">
                 <div className="card-body">
                     <h3 className="card-title text-lg mb-4">
@@ -219,6 +228,46 @@ const ManualAlbumForm: React.FC = () => {
                         </select>
                     </div>
 
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="form-control">
+                            <label className="label">
+                                <span className="label-text">{t('collection.catno', 'Catalog number')}</span>
+                                <span className="label-text-alt text-gray-500">{t('search.optional')}</span>
+                            </label>
+                            <input
+                                type="text"
+                                value={catno}
+                                onChange={(e) => setCatno(e.target.value)}
+                                className="input input-bordered w-full"
+                                maxLength={100}
+                            />
+                        </div>
+                        <div className="form-control">
+                            <label className="label">
+                                <span className="label-text">ISBN</span>
+                                <span className="label-text-alt text-gray-500">{t('search.optional')}</span>
+                            </label>
+                            <div className="join w-full">
+                                <input
+                                    type="text"
+                                    value={isbn}
+                                    onChange={(e) => setIsbn(e.target.value)}
+                                    className="input input-bordered join-item min-w-0 flex-1"
+                                    maxLength={32}
+                                />
+                                <button
+                                    type="button"
+                                    className="btn btn-outline join-item"
+                                    onClick={() => setIsScannerOpen(true)}
+                                    title={t('collection.scanIsbn', 'Scan ISBN')}
+                                    aria-label={t('collection.scanIsbn', 'Scan ISBN')}
+                                >
+                                    <ScanBarcode className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
                     {/* Submit Button */}
                     <div className="card-actions justify-end mt-6">
                         <button
@@ -235,7 +284,13 @@ const ManualAlbumForm: React.FC = () => {
                     </div>
                 </div>
             </div>
-        </form>
+            </form>
+            <BarcodeScannerModal
+                isOpen={isScannerOpen}
+                onClose={() => setIsScannerOpen(false)}
+                onScanSuccess={setIsbn}
+            />
+        </>
     );
 };
 

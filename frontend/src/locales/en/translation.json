@@ -160,7 +160,7 @@
     },
     "csvImport": {
         "title": "Import Collection (CSV)",
-        "columns": "Columns: Artist, Album, Format, Year, Release ID, Catalog Number",
+        "columns": "Columns: Artist, Album, Format, Year, Release ID, Catalog Number, ISBN",
         "hint": "Use Release ID for exact Discogs matches. All columns except Artist+Album or Release ID are optional.",
         "downloadTemplate": "Download CSV template",
         "chooseFile": "Choose a CSV file",
@@ -205,7 +205,15 @@
         "issuesOnly": "Only With Issues",
         "period": "Period",
         "goToMusivault": "Go to Musivault",
-        "addAlbum": "Add an album"
+        "addAlbum": "Add an album",
+        "groupBy": "Group by",
+        "unsetGroup": "Unassigned",
+        "copyIdentifiers": "Copy identifiers",
+        "catno": "Catalog number",
+        "scanIsbn": "Scan ISBN",
+        "identifiersSaved": "Copy identifiers saved",
+        "purchasePrice": "Purchase price",
+        "purchasePriceSaved": "Purchase price saved"
     },
     "publicCollection": {
         "collectionOf": "{{username}}'s Collection",
@@ -241,7 +249,22 @@
         "tracklist": "Tracklist",
         "trackCount": "{{count}} tracks",
         "duration": "Duration",
-        "cover": "Cover"
+        "cover": "Cover",
+        "position": "Position",
+        "editMetadata": "Edit release metadata",
+        "sharedMetadataNotice": "These release details are shared with any copies of this release.",
+        "metadataSaved": "Release metadata saved",
+        "stylesHint": "Separate styles with commas",
+        "labels": "Labels",
+        "editCover": "Edit cover",
+        "uploadCover": "Upload image",
+        "restoreCover": "Restore default",
+        "discogsImages": "Discogs images",
+        "noDiscogsImages": "No additional Discogs images are available.",
+        "coverImagesError": "Unable to load Discogs images",
+        "coverSaved": "Cover updated",
+        "coverRestored": "Default cover restored",
+        "coverUploadHint": "JPEG, PNG, or WebP up to 5 MB"
     },
     "formatVerification": {
         "mismatch": {

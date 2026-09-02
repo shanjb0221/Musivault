@@ -47,6 +47,13 @@ export interface FormatVerification {
     ignoredAt?: string | null;
 }
 
+export interface CoverOverride {
+    source: 'discogs' | 'upload';
+    url: string;
+}
+
+export type PurchaseCurrency = 'CNY' | 'HKD' | 'JPY' | 'USD' | 'EUR' | 'GBP' | 'CAD' | 'AUD' | 'CHF' | 'KRW' | 'TWD' | 'SGD';
+
 /**
  * Get the effective value for a collection item based on its media condition.
  * Matches mediaCondition to the stored per-condition price. Defaults to VG+.
@@ -76,6 +83,11 @@ export interface CollectionItem {
     sleeveCondition?: string | null;
     priceCache?: PriceCache | null;
     formatVerification?: FormatVerification | null;
+    catno?: string | null;
+    isbn?: string | null;
+    purchasePrice?: number | null;
+    purchaseCurrency?: PurchaseCurrency | null;
+    coverOverride?: CoverOverride | null;
     customFields?: CustomFieldValues | null;
     addedAt: string;
 }

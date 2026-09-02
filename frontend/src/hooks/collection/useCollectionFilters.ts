@@ -20,7 +20,7 @@ const getInitialFilters = (): FilterState => {
                 ...JSON.parse(stored)
             };
         }
-    } catch (e) {
+    } catch {
         // Ignore parse errors
     }
     return DEFAULT_FILTERS;
@@ -29,6 +29,10 @@ const getInitialFilters = (): FilterState => {
 export const useCollectionFilters = (collection: CollectionItem[], searchTerm: string) => {
     const [filters, setFilters] = useState<FilterState>(getInitialFilters);
     const normalizedSearchTerm = useMemo(() => searchTerm.trim().toLowerCase(), [searchTerm]);
+    const normalizedIdentifierSearchTerm = useMemo(
+        () => normalizedSearchTerm.replace(/[\s-]/g, ''),
+        [normalizedSearchTerm],
+    );
 
     // Persist filters to sessionStorage
     useEffect(() => {
@@ -54,8 +58,12 @@ export const useCollectionFilters = (collection: CollectionItem[], searchTerm: s
                         (track.artist && track.artist.toLowerCase().includes(normalizedSearchTerm))
                     ) || false
                     : false;
+                const matchesCatno = Boolean(normalizedIdentifierSearchTerm) &&
+                    (item.catno || '').toLowerCase().replace(/[\s-]/g, '').includes(normalizedIdentifierSearchTerm);
+                const matchesIsbn = Boolean(normalizedIdentifierSearchTerm) &&
+                    (item.isbn || '').toLowerCase().replace(/[\s-]/g, '').includes(normalizedIdentifierSearchTerm);
 
-                if (!matchesTitle && !matchesArtist && !matchesTrack) {
+                if (!matchesTitle && !matchesArtist && !matchesTrack && !matchesCatno && !matchesIsbn) {
                     return false;
                 }
             }
@@ -105,7 +113,7 @@ export const useCollectionFilters = (collection: CollectionItem[], searchTerm: s
 
             return true;
         });
-    }, [collection, filters, normalizedSearchTerm]);
+    }, [collection, filters, normalizedIdentifierSearchTerm, normalizedSearchTerm]);
 
     const groupedByArtist = useMemo(() => {
         const grouped = filteredCollection.reduce((acc, item) => {
@@ -115,7 +123,7 @@ export const useCollectionFilters = (collection: CollectionItem[], searchTerm: s
             }
             acc[artist].push(item);
             return acc;
-        }, {} as Record<string, CollectionItem[]>);
+        }, Object.create(null) as Record<string, CollectionItem[]>);
 
         Object.values(grouped).forEach((items) => {
             items.sort((a, b) => a.album.title.localeCompare(b.album.title));

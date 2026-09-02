@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { CollectionItem } from '../../types/collection.types';
 import { getItemValue } from '../../types/collection.types';
 import { getImageUrl } from '../../utils/imageUrl';
+import { getCollectionItemCover } from '../../utils/collectionCover';
 import { stripArtistSuffix } from '../../utils/formatters';
 import FormatColorBadge from '../Collection/FormatColorBadge';
 import SpecRow from '../Collection/SpecRow';
@@ -49,7 +50,7 @@ const PublicAlbumModal: React.FC<PublicAlbumModalProps> = ({ item, onClose }) =>
                 {/* Cover + Title Header */}
                 <div className="flex flex-col sm:flex-row gap-4 p-5 pb-0">
                     <img
-                        src={getImageUrl(album.cover_image || '/placeholder-album.svg')}
+                        src={getImageUrl(getCollectionItemCover(item))}
                         alt={album.title}
                         className="w-full sm:w-36 sm:h-36 aspect-square object-cover border border-base-300 mx-auto sm:mx-0 max-w-[200px]"
                     />

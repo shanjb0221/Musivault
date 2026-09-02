@@ -3,6 +3,20 @@
 @tailwind utilities;
 
 @layer components {
+  .btn.btn-circle,
+  .btn.btn-square {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .btn.btn-circle > svg,
+  .btn.btn-square > svg {
+    flex: 0 0 auto;
+    margin: 0;
+  }
+
   .modal-box {
     background-color: oklch(var(--b1) / 0.75) !important;
     backdrop-filter: blur(8px) !important;

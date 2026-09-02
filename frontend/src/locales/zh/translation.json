@@ -142,7 +142,7 @@
     },
     "csvImport": {
         "title": "导入收藏 (CSV)",
-        "columns": "列：艺术家，专辑，格式，年份，发行ID，目录号",
+        "columns": "列：艺术家，专辑，格式，年份，发行ID，目录号，ISBN",
         "hint": "使用发行ID进行精确的Discogs匹配。除艺术家+专辑或发行ID外，所有列均可选。",
         "downloadTemplate": "下载CSV模板",
         "chooseFile": "选择CSV文件",
@@ -187,7 +187,15 @@
         "issuesOnly": "仅显示有问题的",
         "period": "时期",
         "goToMusivault": "前往 Musivault",
-        "addAlbum": "添加专辑"
+        "addAlbum": "添加专辑",
+        "groupBy": "分组方式",
+        "unsetGroup": "未设置",
+        "copyIdentifiers": "副本标识",
+        "catno": "目录编号",
+        "scanIsbn": "扫描 ISBN",
+        "identifiersSaved": "副本标识已保存",
+        "purchasePrice": "购入价格",
+        "purchasePriceSaved": "购入价格已保存"
     },
     "publicCollection": {
         "collectionOf": "{{username}} 的收藏",
@@ -223,7 +231,22 @@
         "tracklist": "曲目列表",
         "trackCount": "{{count}} 首曲目",
         "duration": "时长",
-        "cover": "封面"
+        "cover": "封面",
+        "position": "位置",
+        "editMetadata": "编辑发行资料",
+        "sharedMetadataNotice": "这些发行资料会同步到此发行版本的所有副本。",
+        "metadataSaved": "发行资料已保存",
+        "stylesHint": "以逗号分隔流派",
+        "labels": "厂牌",
+        "editCover": "编辑封面",
+        "uploadCover": "上传图片",
+        "restoreCover": "恢复默认封面",
+        "discogsImages": "Discogs 图片",
+        "noDiscogsImages": "此发行版本没有其他 Discogs 图片。",
+        "coverImagesError": "无法加载 Discogs 图片",
+        "coverSaved": "封面已更新",
+        "coverRestored": "已恢复默认封面",
+        "coverUploadHint": "支持 JPEG、PNG 或 WebP，最大 5 MB"
     },
     "formatVerification": {
         "mismatch": {

@@ -1,14 +1,16 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { ScanBarcode } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { type FormatDetails } from './AddAlbumVersionModal';
 import { getImageUrl } from '../../utils/imageUrl';
+import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface ConfirmAddModalProps {
     isOpen: boolean;
     coverImage?: string;
     albumTitle?: string;
     format: FormatDetails | null;
-    onConfirm: () => void;
+    onConfirm: (identifiers: { catno: string; isbn: string }) => void;
     onCancel: () => void;
 }
 
@@ -21,11 +23,23 @@ const ConfirmAddModal: React.FC<ConfirmAddModalProps> = ({
     onCancel,
 }) => {
     const { t } = useTranslation();
+    const [catno, setCatno] = useState('');
+    const [isbn, setIsbn] = useState('');
+    const [isScannerOpen, setIsScannerOpen] = useState(false);
+
+    useEffect(() => {
+        if (isOpen) {
+            setCatno('');
+            setIsbn('');
+            setIsScannerOpen(false);
+        }
+    }, [isOpen, albumTitle]);
 
     if (!isOpen || !format) return null;
 
     return (
-        <dialog className="modal modal-open">
+        <>
+            <dialog className="modal modal-open">
             {/* Transparent glassmorphism backdrop */}
             <div className="modal-box w-11/12 max-w-lg">
                 <div className="flex flex-col sm:flex-row gap-6 items-center sm:items-start text-center sm:text-left">
@@ -58,11 +72,33 @@ const ConfirmAddModal: React.FC<ConfirmAddModalProps> = ({
                     </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
+                    <label className="form-control text-left">
+                        <span className="label-text text-sm">{t('collection.catno', 'Catalog number')}</span>
+                        <input className="input input-bordered input-sm" value={catno} maxLength={100} onChange={(event) => setCatno(event.target.value)} />
+                    </label>
+                    <label className="form-control text-left">
+                        <span className="label-text text-sm">ISBN</span>
+                        <div className="join w-full">
+                            <input className="input input-bordered input-sm join-item min-w-0 flex-1" value={isbn} maxLength={32} onChange={(event) => setIsbn(event.target.value)} />
+                            <button
+                                type="button"
+                                className="btn btn-outline btn-sm join-item"
+                                onClick={() => setIsScannerOpen(true)}
+                                title={t('collection.scanIsbn', 'Scan ISBN')}
+                                aria-label={t('collection.scanIsbn', 'Scan ISBN')}
+                            >
+                                <ScanBarcode size={16} />
+                            </button>
+                        </div>
+                    </label>
+                </div>
+
                 <div className="modal-action">
                     <button className="btn btn-ghost" onClick={onCancel}>
                         {t('common.cancel')}
                     </button>
-                    <button className="btn btn-primary" onClick={onConfirm}>
+                    <button className="btn btn-primary" onClick={() => onConfirm({ catno: catno.trim(), isbn: isbn.trim() })}>
                         {t('versions.confirmAddYes')}
                     </button>
                 </div>
@@ -70,7 +106,13 @@ const ConfirmAddModal: React.FC<ConfirmAddModalProps> = ({
             <form method="dialog" className="modal-backdrop">
                 <button onClick={onCancel}>{t('common.close')}</button>
             </form>
-        </dialog>
+            </dialog>
+            <BarcodeScannerModal
+                isOpen={isScannerOpen}
+                onClose={() => setIsScannerOpen(false)}
+                onScanSuccess={setIsbn}
+            />
+        </>
     );
 };
 

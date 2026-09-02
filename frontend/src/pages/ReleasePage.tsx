@@ -20,6 +20,11 @@ interface PreferencesResponse {
     enableConditionGrading: boolean;
 }
 
+interface CopyIdentifiers {
+    catno: string;
+    isbn: string;
+}
+
 const ReleasePage: React.FC = () => {
     const { releaseId } = useParams<{ releaseId: string }>();
     const navigate = useNavigate();
@@ -33,6 +38,7 @@ const ReleasePage: React.FC = () => {
     const [conditionGradingEnabled, setConditionGradingEnabled] = useState<boolean>(false);
     const [showConditionModal, setShowConditionModal] = useState<boolean>(false);
     const [pendingFormat, setPendingFormat] = useState<FormatDetails | null>(null);
+    const [pendingIdentifiers, setPendingIdentifiers] = useState<CopyIdentifiers>({ catno: '', isbn: '' });
 
     // Confirmation modal state
     const [showConfirmModal, setShowConfirmModal] = useState<boolean>(false);
@@ -65,15 +71,16 @@ const ReleasePage: React.FC = () => {
         setShowConfirmModal(true);
     };
 
-    const handleConfirmAdd = () => {
+    const handleConfirmAdd = (identifiers: CopyIdentifiers) => {
         setShowConfirmModal(false);
         if (!confirmFormat) return;
+        setPendingIdentifiers(identifiers);
 
         if (conditionGradingEnabled) {
             setPendingFormat(confirmFormat);
             setShowConditionModal(true);
         } else {
-            addToCollection(confirmFormat, null, null);
+            addToCollection(confirmFormat, null, null, identifiers);
         }
         setConfirmFormat(null);
     };
@@ -86,21 +93,22 @@ const ReleasePage: React.FC = () => {
     const handleConditionConfirm = (mediaCondition: string | null, sleeveCondition: string | null) => {
         setShowConditionModal(false);
         if (pendingFormat) {
-            addToCollection(pendingFormat, mediaCondition, sleeveCondition);
+            addToCollection(pendingFormat, mediaCondition, sleeveCondition, pendingIdentifiers);
         }
     };
 
     const handleConditionSkip = () => {
         setShowConditionModal(false);
         if (pendingFormat) {
-            addToCollection(pendingFormat, null, null);
+            addToCollection(pendingFormat, null, null, pendingIdentifiers);
         }
     };
 
     const addToCollection = async (
         format: FormatDetails,
         mediaCondition: string | null,
-        sleeveCondition: string | null
+        sleeveCondition: string | null,
+        identifiers: CopyIdentifiers
     ) => {
         if (!albumDetails) return;
         setIsSubmitting(true);
@@ -109,7 +117,8 @@ const ReleasePage: React.FC = () => {
                 ...albumDetails,
                 format,
                 mediaCondition,
-                sleeveCondition
+                sleeveCondition,
+                ...identifiers,
             }, { withCredentials: true });
             toastService.success(t('common.addedSuccess', { title: albumDetails.title }));
             setAddedAlbum({
@@ -117,8 +126,10 @@ const ReleasePage: React.FC = () => {
                 title: albumDetails.title
             });
             setPendingFormat(null);
-        } catch (err: any) {
-            toastService.error(err.response?.data?.message || t('common.error'));
+            setPendingIdentifiers({ catno: '', isbn: '' });
+        } catch (error: unknown) {
+            const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+            toastService.error(message || t('common.error'));
         } finally {
             setIsSubmitting(false);
         }

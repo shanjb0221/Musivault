@@ -16,6 +16,8 @@ export interface AlbumDetails {
     year: string;
     thumb: string;
     cover_image: string;
+    catno?: string;
+    isbn?: string;
     availableFormats?: FormatDetails[];
 }
 
