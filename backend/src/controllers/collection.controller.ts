@@ -47,6 +47,9 @@ export type PopulatedCollectionItem = ICollectionItem & {
 const MAX_CATNO_LENGTH = 100;
 const MAX_ISBN_LENGTH = 32;
 const MAX_PURCHASE_PRICE = 1000000000;
+const MAX_FORMAT_DESCRIPTIONS = 50;
+const MAX_FORMAT_DESCRIPTION_LENGTH = 100;
+const MAX_FORMAT_TEXT_LENGTH = 200;
 const MAX_STYLES = 50;
 const MAX_TRACKS = 500;
 const MAX_LABELS = 50;
@@ -88,6 +91,29 @@ function parsePurchaseCurrency(value: unknown): { value?: PurchaseCurrency | nul
     return { error: 'Unsupported purchase currency' };
   }
   return { value: value as PurchaseCurrency };
+}
+
+function parseFormatDetails(value: unknown): { value?: { descriptions: string[]; text: string }; error?: string } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { error: 'Format details must be an object' };
+  }
+
+  const { descriptions, text } = value as Record<string, unknown>;
+  if (!Array.isArray(descriptions) || descriptions.length > MAX_FORMAT_DESCRIPTIONS) {
+    return { error: 'Format details must contain at most 50 values' };
+  }
+  if (typeof text !== 'string' || text.trim().length > MAX_FORMAT_TEXT_LENGTH) {
+    return { error: 'Format text must be at most 200 characters' };
+  }
+
+  const cleaned = [...new Set(descriptions.map((description) =>
+    typeof description === 'string' ? description.trim() : ''
+  ).filter(Boolean))];
+  if (cleaned.some((description) => description.length > MAX_FORMAT_DESCRIPTION_LENGTH)) {
+    return { error: 'Each format detail must be at most 100 characters' };
+  }
+
+  return { value: { descriptions: cleaned, text: text.trim() } };
 }
 
 function parseAlbumMetadata(body: AlbumMetadataBody): { value?: Pick<IAlbum, 'title' | 'artist' | 'year' | 'styles' | 'tracklist' | 'labels'>; error?: string } {
@@ -686,13 +712,18 @@ export async function updateCollectionItem(req: Request, res: Response) {
     const { itemId } = req.params;
     const { format, mediaCondition, sleeveCondition, customFields, catno, isbn, purchasePrice, purchaseCurrency } = req.body;
 
-    if (format !== undefined) {
-      res.status(400).json({ message: 'Manual format updates are not supported. Please use rematch instead.' });
-      return;
-    }
-
     // Build update object dynamically
     const updateFields: Record<string, unknown> = {};
+
+    if (format !== undefined) {
+      const parsed = parseFormatDetails(format);
+      if (parsed.error) {
+        res.status(400).json({ message: parsed.error });
+        return;
+      }
+      updateFields['format.descriptions'] = parsed.value?.descriptions;
+      updateFields['format.text'] = parsed.value?.text;
+    }
 
     if (mediaCondition !== undefined) {
       updateFields["mediaCondition"] = mediaCondition;

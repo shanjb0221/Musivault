@@ -194,6 +194,12 @@
         "catno": "目录编号",
         "scanIsbn": "扫描 ISBN",
         "identifiersSaved": "副本标识已保存",
+        "formatDetails": "格式附加值",
+        "formatText": "格式附加值",
+        "formatTextHint": "HQCD、Slipcase",
+        "formatDescriptions": "格式描述",
+        "formatDescriptionsHint": "Album、Stereo、Limited Edition",
+        "formatDetailsSaved": "格式附加值已保存",
         "purchasePrice": "购入价格",
         "purchasePriceSaved": "购入价格已保存"
     },

@@ -212,6 +212,12 @@
         "catno": "Catalog number",
         "scanIsbn": "Scan ISBN",
         "identifiersSaved": "Copy identifiers saved",
+        "formatDetails": "Format details",
+        "formatText": "Format text",
+        "formatTextHint": "HQCD, Slipcase",
+        "formatDescriptions": "Format descriptions",
+        "formatDescriptionsHint": "Album, Stereo, Limited Edition",
+        "formatDetailsSaved": "Format details saved",
         "purchasePrice": "Purchase price",
         "purchasePriceSaved": "Purchase price saved"
     },

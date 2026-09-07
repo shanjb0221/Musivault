@@ -20,6 +20,7 @@ import CustomFieldsEditor from '../components/Collection/CustomFieldsEditor';
 import SpecRow from '../components/Collection/SpecRow';
 import { useCurrency } from '../hooks/useCurrency';
 import CollectionIdentifiersEditor from '../components/Collection/CollectionIdentifiersEditor';
+import CollectionFormatEditor from '../components/Collection/CollectionFormatEditor';
 import PurchasePriceEditor from '../components/Collection/PurchasePriceEditor';
 import AlbumMetadataEditor from '../components/Collection/AlbumMetadataEditor';
 import CoverEditorModal from '../components/Collection/CoverEditorModal';
@@ -419,6 +420,7 @@ const AlbumDetailPage: React.FC = () => {
                         {genres.length > 0 && (
                             <SpecRow label={t('album.genres')}>{genres.join(' · ')}</SpecRow>
                         )}
+                        <CollectionFormatEditor item={item} onUpdated={handleItemUpdated} />
                         <CollectionIdentifiersEditor item={item} onUpdated={handleItemUpdated} />
                         <PurchasePriceEditor item={item} onUpdated={handleItemUpdated} />
                         <CustomFieldsEditor
