@@ -5,7 +5,7 @@ import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 import { useCollectionData } from '../hooks/collection/useCollectionData';
 import { useCollectionStats } from '../hooks/collection/useCollectionStats';
 import CollectionStats from '../components/Collection/CollectionStats';
-import { getItemValue } from '../types/collection.types';
+import { getItemValue, type CollectionItem } from '../types/collection.types';
 import { useCurrency } from '../hooks/useCurrency';
 
 interface CollectionSyncInfo {
@@ -14,12 +14,116 @@ interface CollectionSyncInfo {
     ttlHours: number;
 }
 
+interface ValuePoint {
+    date: string;
+    value: number;
+}
+
+interface EvolutionChartProps {
+    data: ValuePoint[];
+    gradientId: string;
+    color: string;
+    formatAmount: (value: number) => string;
+    valueLabel: string;
+    dateLabel: string;
+}
+
+const buildCumulativeSeries = (
+    collection: CollectionItem[],
+    getAmount: (item: CollectionItem) => number | null,
+): ValuePoint[] => {
+    const dailyTotals: Record<string, number> = {};
+    const sorted = [...collection].sort(
+        (a, b) => new Date(a.addedAt).getTime() - new Date(b.addedAt).getTime(),
+    );
+
+    for (const item of sorted) {
+        const amount = getAmount(item);
+        if (amount === null || !Number.isFinite(amount)) continue;
+
+        const date = new Date(item.addedAt);
+        const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+        dailyTotals[dateKey] = (dailyTotals[dateKey] || 0) + amount;
+    }
+
+    let cumulative = 0;
+    return Object.entries(dailyTotals)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([date, dailyValue]) => {
+            cumulative += dailyValue;
+            return { date, value: Math.round(cumulative * 100) / 100 };
+        });
+};
+
+const EvolutionChart: React.FC<EvolutionChartProps> = ({
+    data,
+    gradientId,
+    color,
+    formatAmount,
+    valueLabel,
+    dateLabel,
+}) => (
+    <div className="w-full h-[300px] md:h-[360px]">
+        <ResponsiveContainer width="100%" height="100%">
+            <AreaChart
+                data={data}
+                margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
+            >
+                <defs>
+                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor={color} stopOpacity={0.8} />
+                        <stop offset="95%" stopColor={color} stopOpacity={0} />
+                    </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="oklch(var(--bc) / 0.1)" vertical={false} />
+                <XAxis
+                    dataKey="date"
+                    stroke="oklch(var(--bc) / 0.5)"
+                    fontSize={12}
+                    tickMargin={10}
+                    tickFormatter={(value) => {
+                        const date = new Date(value);
+                        return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear().toString().slice(2)}`;
+                    }}
+                />
+                <YAxis
+                    stroke="oklch(var(--bc) / 0.5)"
+                    fontSize={12}
+                    tickFormatter={formatAmount}
+                />
+                <Tooltip
+                    contentStyle={{
+                        backgroundColor: 'oklch(var(--b2))',
+                        borderColor: 'oklch(var(--b3))',
+                        borderRadius: '0.5rem',
+                        color: 'oklch(var(--bc))',
+                    }}
+                    itemStyle={{ color }}
+                    formatter={(value) => {
+                        const numericValue = typeof value === 'number' ? value : Number(value);
+                        return [formatAmount(Number.isFinite(numericValue) ? numericValue : 0), valueLabel];
+                    }}
+                    labelFormatter={(label) => `${dateLabel}: ${label}`}
+                />
+                <Area
+                    type="monotone"
+                    dataKey="value"
+                    stroke={color}
+                    strokeWidth={3}
+                    fillOpacity={1}
+                    fill={`url(#${gradientId})`}
+                />
+            </AreaChart>
+        </ResponsiveContainer>
+    </div>
+);
+
 const StatsPage: React.FC = () => {
     const { t, i18n } = useTranslation();
     const { collection, isLoading } = useCollectionData();
     const stats = useCollectionStats(collection);
     const [syncInfo, setSyncInfo] = useState<CollectionSyncInfo | null>(null);
-    const { formatValue } = useCurrency();
+    const { formatValue, getValue, preferredCurrency, rates } = useCurrency();
 
     useEffect(() => {
         const loadSyncInfo = async () => {
@@ -51,41 +155,27 @@ const StatsPage: React.FC = () => {
         });
     };
 
-    // Compute chart data: Evolution of the collection's total value over time.
-    // We group items by their 'addedAt' date and calculate the cumulative value.
     const chartData = useMemo(() => {
         if (!collection || collection.length === 0) return [];
-
-        // Sort items by addition date
-        const sorted = [...collection].sort(
-            (a, b) => new Date(a.addedAt).getTime() - new Date(b.addedAt).getTime()
-        );
-
-        // Group by day (YYYY-MM-DD) and sum the values
-        const dailyTotals: Record<string, number> = {};
-        for (const item of sorted) {
-            const dateObj = new Date(item.addedAt);
-            // Quick formatted date string e.g., '2023-10-01'
-            const dateKey = `${dateObj.getFullYear()}-${String(dateObj.getMonth() + 1).padStart(2, '0')}-${String(dateObj.getDate()).padStart(2, '0')}`;
-
-            const val = getItemValue(item);
-            dailyTotals[dateKey] = (dailyTotals[dateKey] || 0) + val;
-        }
-
-        // Build the cumulative time series (raw USD values). Conversion is handled on render so we don't apply it twice.
-        const series: { date: string; value: number }[] = [];
-        let cumulative = 0;
-
-        for (const [date, dailyValue] of Object.entries(dailyTotals)) {
-            cumulative += dailyValue;
-            series.push({
-                date,
-                value: Math.round(cumulative * 100) / 100,
-            });
-        }
-
-        return series;
+        return buildCumulativeSeries(collection, getItemValue);
     }, [collection]);
+
+    const purchaseChartData = useMemo(() => {
+        if (!collection.length || !rates) return [];
+
+        return buildCumulativeSeries(collection, (item) => {
+            if (item.purchasePrice === null || item.purchasePrice === undefined || !item.purchaseCurrency) {
+                return null;
+            }
+            if (!rates[item.purchaseCurrency]) return null;
+            return getValue(item.purchasePrice, item.purchaseCurrency);
+        });
+    }, [collection, getValue, rates]);
+
+    const purchaseTotal = purchaseChartData.length > 0
+        ? purchaseChartData[purchaseChartData.length - 1].value
+        : 0;
+    const formatPurchaseValue = (value: number) => formatValue(value, preferredCurrency);
 
     if (isLoading && collection.length === 0) {
         return (
@@ -105,81 +195,49 @@ const StatsPage: React.FC = () => {
 
             <CollectionStats stats={stats} desktopExpanded />
 
-            {/* Evolution Graph Section */}
-            {chartData.length > 0 && (
-                <div className="bg-base-100 rounded-box shadow-lg p-4 md:p-6">
-                    <div className="mb-6 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                        <div className="flex flex-col gap-1">
-                            <h2 className="text-xl font-bold">{t('stats.evolutionTitle')}</h2>
-                            <p className="text-lg font-semibold text-warning">
-                                {t('stats.totalValue')}: {stats.totalValue > 0
-                                    ? formatValue(stats.totalValue)
-                                    : '—'}
-                            </p>
-                            <p className="text-sm text-base-content/70">
-                                {t('stats.nextAutoSync')}: {syncInfo?.nextAutoSyncAt
-                                    ? formatDateTime(syncInfo.nextAutoSyncAt)
-                                    : t('stats.noAutoSyncScheduled')}
-                            </p>
-                        </div>
-                    </div>
-                    <div className="w-full h-[300px] md:h-[400px]">
-                        <ResponsiveContainer width="100%" height="100%">
-                            <AreaChart
+            {(chartData.length > 0 || purchaseChartData.length > 0) && (
+                <div className="grid grid-cols-1 gap-6">
+                    {chartData.length > 0 && (
+                        <div className="bg-base-100 rounded-box shadow-lg p-4 md:p-6 min-w-0">
+                            <div className="mb-6 flex flex-col gap-1">
+                                <h2 className="text-xl font-bold">{t('stats.evolutionTitle')}</h2>
+                                <p className="text-lg font-semibold text-warning">
+                                    {t('stats.totalValue')}: {stats.totalValue > 0 ? formatValue(stats.totalValue) : '—'}
+                                </p>
+                                <p className="text-sm text-base-content/70">
+                                    {t('stats.nextAutoSync')}: {syncInfo?.nextAutoSyncAt
+                                        ? formatDateTime(syncInfo.nextAutoSyncAt)
+                                        : t('stats.noAutoSyncScheduled')}
+                                </p>
+                            </div>
+                            <EvolutionChart
                                 data={chartData}
-                                margin={{
-                                    top: 10,
-                                    right: 10,
-                                    left: 0,
-                                    bottom: 0,
-                                }}
-                            >
-                                <defs>
-                                    <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
-                                        {/* Using Tailwind/DaisyUI primary color with opacity */}
-                                        <stop offset="5%" stopColor="oklch(var(--p))" stopOpacity={0.8} />
-                                        <stop offset="95%" stopColor="oklch(var(--p))" stopOpacity={0} />
-                                    </linearGradient>
-                                </defs>
-                                <CartesianGrid strokeDasharray="3 3" stroke="oklch(var(--bc) / 0.1)" vertical={false} />
-                                <XAxis
-                                    dataKey="date"
-                                    stroke="oklch(var(--bc) / 0.5)"
-                                    fontSize={12}
-                                    tickMargin={10}
-                                    tickFormatter={(val) => {
-                                        // Shorten date for small screens or standard format
-                                        const d = new Date(val);
-                                        return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear().toString().slice(2)}`;
-                                    }}
-                                />
-                                <YAxis
-                                    stroke="oklch(var(--bc) / 0.5)"
-                                    fontSize={12}
-                                    tickFormatter={(val) => formatValue(val)}
-                                />
-                                <Tooltip
-                                    contentStyle={{
-                                        backgroundColor: 'oklch(var(--b2))',
-                                        borderColor: 'oklch(var(--b3))',
-                                        borderRadius: '0.5rem',
-                                        color: 'oklch(var(--bc))'
-                                    }}
-                                    itemStyle={{ color: 'oklch(var(--p))' }}
-                                    formatter={(value: any) => [formatValue(value), t('stats.value')]}
-                                    labelFormatter={(label) => `${t('stats.chartDateLabel')}: ${label}`}
-                                />
-                                <Area
-                                    type="monotone"
-                                    dataKey="value"
-                                    stroke="oklch(var(--p))"
-                                    strokeWidth={3}
-                                    fillOpacity={1}
-                                    fill="url(#colorValue)"
-                                />
-                            </AreaChart>
-                        </ResponsiveContainer>
-                    </div>
+                                gradientId="collection-value-gradient"
+                                color="oklch(var(--p))"
+                                formatAmount={formatValue}
+                                valueLabel={t('stats.value')}
+                                dateLabel={t('stats.chartDateLabel')}
+                            />
+                        </div>
+                    )}
+                    {purchaseChartData.length > 0 && (
+                        <div className="bg-base-100 rounded-box shadow-lg p-4 md:p-6 min-w-0">
+                            <div className="mb-6 flex flex-col gap-1">
+                                <h2 className="text-xl font-bold">{t('stats.purchaseEvolutionTitle')}</h2>
+                                <p className="text-lg font-semibold text-success">
+                                    {t('stats.totalPurchasePrice')}: {formatPurchaseValue(purchaseTotal)}
+                                </p>
+                            </div>
+                            <EvolutionChart
+                                data={purchaseChartData}
+                                gradientId="purchase-price-gradient"
+                                color="oklch(var(--su))"
+                                formatAmount={formatPurchaseValue}
+                                valueLabel={t('stats.purchasePrice')}
+                                dateLabel={t('stats.chartDateLabel')}
+                            />
+                        </div>
+                    )}
                 </div>
             )}
         </div>
