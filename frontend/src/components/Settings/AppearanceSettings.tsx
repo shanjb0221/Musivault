@@ -164,6 +164,8 @@ const AppearanceSettings: React.FC = () => {
                         onChange={(e) => handleCurrencyChange(e.target.value)}
                         disabled={isSaving}
                     >
+                        <option value="CNY">CNY (¥)</option>
+                        <option value="CNH">CNH (CNH)</option>
                         <option value="USD">USD ($)</option>
                         <option value="CAD">CAD ($)</option>
                         <option value="EUR">EUR (€)</option>
