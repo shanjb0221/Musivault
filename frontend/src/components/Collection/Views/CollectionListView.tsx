@@ -7,6 +7,7 @@ import { getCollectionItemCover } from '../../../utils/collectionCover';
 import FormatVerificationBadge from '../FormatVerificationBadge';
 import FormatColorBadge from '../FormatColorBadge';
 import { useCurrency } from '../../../hooks/useCurrency';
+import { formatPurchasePrice } from '../../../utils/purchasePrice';
 
 interface CollectionListViewProps {
     groupedItems: Record<string, CollectionItem[]>;
@@ -36,6 +37,7 @@ const CollectionListView: React.FC<CollectionListViewProps> = ({
                                     <th>{t('common.format')}</th>
                                     <th>{t('collection.catno', 'Catalog number')}</th>
                                     <th>{t('common.year')}</th>
+                                    <th>{t('collection.purchasePrice', 'Purchase price')}</th>
                                     <th>{t('stats.value')}</th>
                                 </tr>
                             </thead>
@@ -90,11 +92,18 @@ const CollectionListView: React.FC<CollectionListViewProps> = ({
                                             )}
                                         </td>
                                         <td>
+                                            {item.purchasePrice !== null && item.purchasePrice !== undefined && item.purchaseCurrency ? (
+                                                <span className="font-semibold whitespace-nowrap">{formatPurchasePrice(item.purchasePrice, item.purchaseCurrency)}</span>
+                                            ) : (
+                                                <span className="text-base-content/30">—</span>
+                                            )}
+                                        </td>
+                                        <td>
                                             {(() => {
                                                 const val = getItemValue(item);
                                                 return val > 0 ? (
                                                     <span className="font-semibold text-warning">
-                                                        {formatValue(val)}
+                                                        {formatValue(val, item.priceCache?.currency || 'USD')}
                                                     </span>
                                                 ) : (
                                                     <span className="text-base-content/30">—</span>

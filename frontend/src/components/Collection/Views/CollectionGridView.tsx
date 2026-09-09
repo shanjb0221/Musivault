@@ -1,11 +1,13 @@
 import React from 'react';
 import type { CollectionItem } from '../../../types/collection.types';
+import { getItemValue } from '../../../types/collection.types';
 import { getImageUrl } from '../../../utils/imageUrl';
 import { getCollectionItemCover } from '../../../utils/collectionCover';
 import { hasActiveFormatVerificationIssue } from '../../../utils/formatVerification';
 import FormatVerificationBadge from '../FormatVerificationBadge';
 import FormatColorBadge from '../FormatColorBadge';
 import { formatPurchasePrice } from '../../../utils/purchasePrice';
+import { useCurrency } from '../../../hooks/useCurrency';
 
 interface CollectionGridViewProps {
     groupedItems: Record<string, CollectionItem[]>;
@@ -16,6 +18,7 @@ const CollectionGridView: React.FC<CollectionGridViewProps> = ({
     groupedItems,
     onItemClick
 }) => {
+    const { formatValue } = useCurrency();
     return (
         <div className="space-y-10">
             {Object.entries(groupedItems).map(([artist, items]) => (
@@ -74,6 +77,14 @@ const CollectionGridView: React.FC<CollectionGridViewProps> = ({
                                                 {formatPurchasePrice(item.purchasePrice, item.purchaseCurrency)}
                                             </div>
                                         )}
+                                        {(() => {
+                                            const value = getItemValue(item);
+                                            return value > 0 ? (
+                                                <div className="badge badge-warning badge-outline badge-sm max-w-full truncate font-semibold" title={formatValue(value, item.priceCache?.currency || 'USD')}>
+                                                    {formatValue(value, item.priceCache?.currency || 'USD')}
+                                                </div>
+                                            ) : null;
+                                        })()}
                                     </div>
                                     {item.format.text && item.format.text !== item.format.name && (
                                         <div className="mt-1.5 flex">

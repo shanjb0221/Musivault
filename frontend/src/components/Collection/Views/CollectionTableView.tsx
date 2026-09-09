@@ -7,6 +7,7 @@ import FormatColorBadge from '../FormatColorBadge';
 import { useCurrency } from '../../../hooks/useCurrency';
 import { getImageUrl } from '../../../utils/imageUrl';
 import { getCollectionItemCover } from '../../../utils/collectionCover';
+import { formatPurchasePrice } from '../../../utils/purchasePrice';
 
 interface CollectionTableViewProps {
     items: CollectionItem[];
@@ -85,6 +86,7 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                         >
                             {t('collection.added')} <SortIcon state={getSortIcon('addedAt')} />
                         </th>
+                        <th>{t('collection.purchasePrice', 'Purchase price')}</th>
                         <th
                             className="cursor-pointer hover:bg-base-200"
                             onClick={() => onSort('price')}
@@ -148,11 +150,18 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                             </td>
                             <td>{new Date(item.addedAt).toLocaleDateString('en-US')}</td>
                             <td>
+                                {item.purchasePrice !== null && item.purchasePrice !== undefined && item.purchaseCurrency ? (
+                                    <span className="font-semibold whitespace-nowrap">{formatPurchasePrice(item.purchasePrice, item.purchaseCurrency)}</span>
+                                ) : (
+                                    <span className="text-base-content/30">—</span>
+                                )}
+                            </td>
+                            <td>
                                 {(() => {
                                     const val = getItemValue(item);
                                     return val > 0 ? (
                                         <span className="font-semibold text-warning">
-                                            {formatValue(val)}
+                                            {formatValue(val, item.priceCache?.currency || 'USD')}
                                         </span>
                                     ) : (
                                         <span className="text-base-content/30">—</span>
