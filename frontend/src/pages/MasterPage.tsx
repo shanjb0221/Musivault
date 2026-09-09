@@ -540,6 +540,7 @@ const MasterPage: React.FC = () => {
                     coverImage={confirmAlbum?.cover_image}
                     albumTitle={confirmAlbum?.title}
                     format={confirmFormat}
+                    initialIdentifiers={{ catno: confirmAlbum?.catno, isbn: confirmAlbum?.isbn }}
                     onConfirm={handleConfirmAdd}
                     onCancel={handleConfirmCancel}
                 />

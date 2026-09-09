@@ -24,6 +24,8 @@ import CollectionFormatEditor from '../components/Collection/CollectionFormatEdi
 import PurchasePriceEditor from '../components/Collection/PurchasePriceEditor';
 import AlbumMetadataEditor from '../components/Collection/AlbumMetadataEditor';
 import CoverEditorModal from '../components/Collection/CoverEditorModal';
+import SelectReleaseModal from '../components/Modal/SelectReleaseModal';
+import type { DiscogsResult } from '../types';
 
 interface PreferencesResponse {
     enableConditionGrading: boolean;
@@ -49,6 +51,8 @@ const AlbumDetailPage: React.FC = () => {
     const [isRestoringFormatAlert, setIsRestoringFormatAlert] = useState(false);
     const [isCoverEditorOpen, setIsCoverEditorOpen] = useState(false);
     const [isMetadataEditorOpen, setIsMetadataEditorOpen] = useState(false);
+    const [manualRematchResults, setManualRematchResults] = useState<DiscogsResult[]>([]);
+    const [isManualRematchOpen, setIsManualRematchOpen] = useState(false);
     const { formatValue } = useCurrency();
     const backTarget = (location.state as AlbumDetailLocationState | null)?.backTo || '/app/collection';
 
@@ -137,13 +141,24 @@ const AlbumDetailPage: React.FC = () => {
     };
 
     const handleOpenRematchVersions = async () => {
-        if (!item?.album.discogsId) {
-            toastService.error(t('rematch.noMainRelease'));
-            return;
-        }
+        if (!item) return;
 
         setIsOpeningRematch(true);
         try {
+            if (!item.album.discogsId) {
+                const { data } = await axios.get<DiscogsResult[]>('/api/discogs/search', {
+                    params: { q: `${item.album.artist} ${item.album.title}`.trim() },
+                    withCredentials: true,
+                });
+                if (!data.length) {
+                    toastService.error(t('rematch.noResults'));
+                    return;
+                }
+                setManualRematchResults(data);
+                setIsManualRematchOpen(true);
+                return;
+            }
+
             const response = await axios.get<AlbumDetails>(`/api/discogs/release/${item.album.discogsId}`, {
                 withCredentials: true
             });
@@ -155,13 +170,24 @@ const AlbumDetailPage: React.FC = () => {
                 return;
             }
 
-            navigate(`/app/release/${item.album.discogsId}`);
+            navigate(`/app/release/${item.album.discogsId}?rematchItemId=${item._id}`);
         } catch (error) {
             console.error('Failed to open rematch versions:', error);
             toastService.error(t('versions.errorLoadingVersions'));
         } finally {
             setIsOpeningRematch(false);
         }
+    };
+
+    const handleSelectManualRematch = (result: DiscogsResult) => {
+        if (!item) return;
+
+        setIsManualRematchOpen(false);
+        if (result.type === 'master') {
+            navigate(`/app/master/${result.id}?rematchItemId=${item._id}&format=${encodeURIComponent(item.format.name)}`);
+            return;
+        }
+        navigate(`/app/release/${result.id}?rematchItemId=${item._id}`);
     };
 
     const handleBack = () => {
@@ -518,6 +544,14 @@ const AlbumDetailPage: React.FC = () => {
                 isOpen={isMetadataEditorOpen}
                 onClose={() => setIsMetadataEditorOpen(false)}
                 onUpdated={handleItemUpdated}
+            />
+            <SelectReleaseModal
+                isOpen={isManualRematchOpen}
+                results={manualRematchResults}
+                onClose={() => setIsManualRematchOpen(false)}
+                onSelect={handleSelectManualRematch}
+                title={t('rematch.title')}
+                description={t('rematch.instructions')}
             />
         </div>
     );

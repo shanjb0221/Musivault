@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { useParams, useNavigate } from 'react-router';
+import { useParams, useNavigate, useSearchParams } from 'react-router';
 import axios from 'axios';
 import { useTranslation } from 'react-i18next';
 import { toastService } from '../utils/toast';
@@ -28,7 +28,10 @@ interface CopyIdentifiers {
 const ReleasePage: React.FC = () => {
     const { releaseId } = useParams<{ releaseId: string }>();
     const navigate = useNavigate();
+    const [searchParams] = useSearchParams();
     const { t } = useTranslation();
+    const rematchItemId = searchParams.get('rematchItemId');
+    const isRematchMode = Boolean(rematchItemId);
     const [albumDetails, setAlbumDetails] = useState<AlbumDetails | null>(null);
     const [isLoading, setIsLoading] = useState<boolean>(true);
     const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -67,8 +70,35 @@ const ReleasePage: React.FC = () => {
     }, [releaseId, navigate, t]);
 
     const handleFormatClick = (format: FormatDetails) => {
+        if (isRematchMode) {
+            void handleRematch(format);
+            return;
+        }
         setConfirmFormat(format);
         setShowConfirmModal(true);
+    };
+
+    const handleRematch = async (format: FormatDetails) => {
+        if (!rematchItemId || !albumDetails) return;
+
+        setIsSubmitting(true);
+        try {
+            await axios.post(
+                `/api/collection/${rematchItemId}/rematch`,
+                { newDiscogsId: albumDetails.discogsId, format },
+                { withCredentials: true },
+            );
+            toastService.success(t('rematch.success'));
+            navigate(`/app/album/${rematchItemId}`, {
+                replace: true,
+                state: { backTo: '/app/collection' },
+            });
+        } catch (error: unknown) {
+            const message = axios.isAxiosError<{ message?: string }>(error) ? error.response?.data?.message : undefined;
+            toastService.error(message || t('rematch.failed'));
+        } finally {
+            setIsSubmitting(false);
+        }
     };
 
     const handleConfirmAdd = (identifiers: CopyIdentifiers) => {
@@ -184,7 +214,9 @@ const ReleasePage: React.FC = () => {
                     {/* Format selection - direct click to add */}
                     {formats.length > 0 && (
                         <div className="mt-6">
-                            <h3 className="text-sm font-semibold text-gray-400 mb-3">{t('versions.selectFormat')}</h3>
+                            <h3 className="text-sm font-semibold text-gray-400 mb-3">
+                                {isRematchMode ? t('rematch.instructions') : t('versions.selectFormat')}
+                            </h3>
                             <div className="flex flex-col gap-2">
                                 {formats.map((format, index) => (
                                     <button
@@ -220,25 +252,30 @@ const ReleasePage: React.FC = () => {
             </div>
 
             {/* Confirmation Modal */}
-            <ConfirmAddModal
-                isOpen={showConfirmModal}
-                coverImage={albumDetails.cover_image}
-                albumTitle={albumDetails.title}
-                format={confirmFormat}
-                onConfirm={handleConfirmAdd}
-                onCancel={handleConfirmCancel}
-            />
+            {!isRematchMode && (
+                <ConfirmAddModal
+                    isOpen={showConfirmModal}
+                    coverImage={albumDetails.cover_image}
+                    albumTitle={albumDetails.title}
+                    format={confirmFormat}
+                    initialIdentifiers={{ catno: albumDetails.catno, isbn: albumDetails.isbn }}
+                    onConfirm={handleConfirmAdd}
+                    onCancel={handleConfirmCancel}
+                />
+            )}
 
             {/* Condition Modal */}
-            <ConditionModal
-                isOpen={showConditionModal}
-                albumTitle={albumDetails.title}
-                onSkip={handleConditionSkip}
-                onConfirm={handleConditionConfirm}
-            />
+            {!isRematchMode && (
+                <ConditionModal
+                    isOpen={showConditionModal}
+                    albumTitle={albumDetails.title}
+                    onSkip={handleConditionSkip}
+                    onConfirm={handleConditionConfirm}
+                />
+            )}
 
             {/* Success Modal - Choice after adding */}
-            {addedAlbum && (
+            {!isRematchMode && addedAlbum && (
                 <dialog className="modal modal-open">
                     <div className="modal-box text-center">
                         <div className="text-5xl mb-4">🎉</div>

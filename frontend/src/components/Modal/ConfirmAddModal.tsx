@@ -10,6 +10,10 @@ interface ConfirmAddModalProps {
     coverImage?: string;
     albumTitle?: string;
     format: FormatDetails | null;
+    initialIdentifiers?: {
+        catno?: string;
+        isbn?: string;
+    };
     onConfirm: (identifiers: { catno: string; isbn: string }) => void;
     onCancel: () => void;
 }
@@ -19,6 +23,7 @@ const ConfirmAddModal: React.FC<ConfirmAddModalProps> = ({
     coverImage,
     albumTitle,
     format,
+    initialIdentifiers,
     onConfirm,
     onCancel,
 }) => {
@@ -29,11 +34,11 @@ const ConfirmAddModal: React.FC<ConfirmAddModalProps> = ({
 
     useEffect(() => {
         if (isOpen) {
-            setCatno('');
-            setIsbn('');
+            setCatno(initialIdentifiers?.catno || '');
+            setIsbn(initialIdentifiers?.isbn || '');
             setIsScannerOpen(false);
         }
-    }, [isOpen, albumTitle]);
+    }, [isOpen, albumTitle, initialIdentifiers?.catno, initialIdentifiers?.isbn]);
 
     if (!isOpen || !format) return null;
 

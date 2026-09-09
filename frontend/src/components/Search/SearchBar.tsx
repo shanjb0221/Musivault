@@ -7,22 +7,15 @@ import { stripArtistSuffix } from '../../utils/formatters';
 import AlbumCard from '../Collection/AlbumCard';
 import BarcodeScannerModal from '../Modal/BarcodeScannerModal';
 import SelectReleaseModal from '../Modal/SelectReleaseModal';
+import ConfirmAddModal from '../Modal/ConfirmAddModal';
 import ManualAlbumForm from './ManualAlbumForm';
 import type { DiscogsResult, ArtistResult } from '../../types';
+import type { AlbumDetails, FormatDetails } from '../Modal/AddAlbumVersionModal';
 import { useDebounce } from '../../hooks/useDebounce';
 import { Camera, X, Search } from 'lucide-react';
 import { getImageUrl } from '../../utils/imageUrl';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || '';
-
-interface ReleaseDetails {
-    discogsId: number;
-    title: string;
-    artist: string;
-    year: string;
-    cover_image: string;
-    availableFormats?: { name: string; descriptions: string[]; text: string }[];
-}
 
 type SearchMode = 'albumArtist' | 'idLookup' | 'manual';
 
@@ -59,6 +52,8 @@ const SearchBar: React.FC = () => {
     const [barcodeResults, setBarcodeResults] = useState<DiscogsResult[]>([]);
     const [isSelectModalOpen, setIsSelectModalOpen] = useState(false);
     const [isAddingFromBarcode, setIsAddingFromBarcode] = useState(false);
+    const [barcodeConfirmAlbum, setBarcodeConfirmAlbum] = useState<AlbumDetails | null>(null);
+    const [barcodeConfirmFormat, setBarcodeConfirmFormat] = useState<FormatDetails | null>(null);
 
     const debouncedSearchQuery = useDebounce(searchQuery, 500);
 
@@ -164,45 +159,87 @@ const SearchBar: React.FC = () => {
         }
     };
 
+    const getReleaseDetails = async (releaseId: number): Promise<AlbumDetails> => {
+        const { data } = await axios.get<AlbumDetails>(
+            `${API_BASE_URL}/api/discogs/release/${releaseId}`,
+            { withCredentials: true }
+        );
+        return data;
+    };
+
+    const getDefaultFormat = (releaseDetails: AlbumDetails): FormatDetails => {
+        return releaseDetails.availableFormats?.[0] || {
+            name: 'Unknown',
+            descriptions: [],
+            text: ''
+        };
+    };
+
+    const reportBarcodeAddError = (err: unknown) => {
+        console.error('Error adding barcode release:', err);
+        if (axios.isAxiosError(err) && err.response?.data?.message) {
+            toastService.error(err.response.data.message);
+        } else {
+            toastService.error(t('search.failedAddToCollection'));
+        }
+    };
+
+    const addReleaseDetailsToCollection = async (
+        releaseDetails: AlbumDetails,
+        format: FormatDetails,
+        identifiers: { catno: string; isbn: string }
+    ) => {
+        await axios.post(
+            `${API_BASE_URL}/api/collection`,
+            { ...releaseDetails, format, ...identifiers },
+            { withCredentials: true }
+        );
+        toastService.success(t('search.addedToCollection', { title: releaseDetails.title }));
+    };
+
     const addReleaseToCollection = async (releaseId: number) => {
         setIsAddingFromBarcode(true);
         try {
-            // Fetch release details first
-            const { data: releaseDetails } = await axios.get<ReleaseDetails>(
-                `${API_BASE_URL}/api/discogs/release/${releaseId}`,
-                { withCredentials: true }
-            );
-
-            // Use the first available format, or create a default
-            const format = releaseDetails.availableFormats?.[0] || {
-                name: 'Unknown',
-                descriptions: [],
-                text: ''
-            };
-
-            // Add to collection
-            await axios.post(
-                `${API_BASE_URL}/api/collection`,
-                { ...releaseDetails, format },
-                { withCredentials: true }
-            );
-
-            toastService.success(t('search.addedToCollection', { title: releaseDetails.title }));
-        } catch (err: unknown) {
-            console.error('Error adding to collection:', err);
-            if (axios.isAxiosError(err) && err.response?.data?.message) {
-                toastService.error(err.response.data.message);
-            } else {
-                toastService.error(t('search.failedAddToCollection'));
-            }
+            const releaseDetails = await getReleaseDetails(releaseId);
+            await addReleaseDetailsToCollection(releaseDetails, getDefaultFormat(releaseDetails), {
+                catno: releaseDetails.catno || '',
+                isbn: releaseDetails.isbn || '',
+            });
+        } catch (err) {
+            reportBarcodeAddError(err);
         } finally {
             setIsAddingFromBarcode(false);
             setIsSelectModalOpen(false);
         }
     };
 
-    const handleSelectFromBarcode = (release: DiscogsResult) => {
-        addReleaseToCollection(release.id);
+    const handleSelectFromBarcode = async (release: DiscogsResult) => {
+        setIsAddingFromBarcode(true);
+        try {
+            const releaseDetails = await getReleaseDetails(release.id);
+            setBarcodeConfirmAlbum(releaseDetails);
+            setBarcodeConfirmFormat(getDefaultFormat(releaseDetails));
+            setIsSelectModalOpen(false);
+        } catch (err) {
+            reportBarcodeAddError(err);
+        } finally {
+            setIsAddingFromBarcode(false);
+        }
+    };
+
+    const handleConfirmBarcodeAdd = async (identifiers: { catno: string; isbn: string }) => {
+        if (!barcodeConfirmAlbum || !barcodeConfirmFormat) return;
+
+        setIsAddingFromBarcode(true);
+        try {
+            await addReleaseDetailsToCollection(barcodeConfirmAlbum, barcodeConfirmFormat, identifiers);
+            setBarcodeConfirmAlbum(null);
+            setBarcodeConfirmFormat(null);
+        } catch (err) {
+            reportBarcodeAddError(err);
+        } finally {
+            setIsAddingFromBarcode(false);
+        }
     };
 
     // Reset search handler
@@ -506,9 +543,23 @@ const SearchBar: React.FC = () => {
                 onSelect={handleSelectFromBarcode}
                 isLoading={isAddingFromBarcode}
             />
+            <ConfirmAddModal
+                isOpen={Boolean(barcodeConfirmAlbum && barcodeConfirmFormat)}
+                coverImage={barcodeConfirmAlbum?.cover_image}
+                albumTitle={barcodeConfirmAlbum?.title}
+                format={barcodeConfirmFormat}
+                initialIdentifiers={{
+                    catno: barcodeConfirmAlbum?.catno,
+                    isbn: barcodeConfirmAlbum?.isbn,
+                }}
+                onConfirm={handleConfirmBarcodeAdd}
+                onCancel={() => {
+                    setBarcodeConfirmAlbum(null);
+                    setBarcodeConfirmFormat(null);
+                }}
+            />
         </div>
     );
 };
 
 export default SearchBar;
-

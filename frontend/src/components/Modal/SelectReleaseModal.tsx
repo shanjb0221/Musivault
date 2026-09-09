@@ -11,6 +11,8 @@ interface SelectReleaseModalProps {
     onClose: () => void;
     onSelect: (release: DiscogsResult) => void;
     isLoading?: boolean;
+    title?: string;
+    description?: string;
 }
 
 const SelectReleaseModal: React.FC<SelectReleaseModalProps> = ({
@@ -19,6 +21,8 @@ const SelectReleaseModal: React.FC<SelectReleaseModalProps> = ({
     onClose,
     onSelect,
     isLoading = false,
+    title,
+    description,
 }) => {
     if (!isOpen) return null;
 
@@ -29,14 +33,14 @@ const SelectReleaseModal: React.FC<SelectReleaseModalProps> = ({
             <div className="modal-box w-11/12 max-w-2xl">
                 {/* Header */}
                 <div className="flex items-center justify-between mb-4">
-                    <h3 className="font-bold text-lg">{t('selectRelease.title')}</h3>
+                    <h3 className="font-bold text-lg">{title || t('selectRelease.title')}</h3>
                     <button className="btn btn-ghost btn-sm btn-circle" onClick={onClose}>
                         <X className="w-5 h-5" />
                     </button>
                 </div>
 
                 <p className="text-sm text-gray-400 mb-4">
-                    {t('selectRelease.description')}
+                    {description || t('selectRelease.description')}
                 </p>
 
                 {/* Results List */}

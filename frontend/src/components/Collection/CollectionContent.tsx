@@ -130,15 +130,20 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         if (groupBy === 'artist') return groupedByArtist;
 
         const fieldId = groupBy.slice('custom:'.length);
+        const unassignedGroup = t('collection.unsetGroup', 'Unassigned');
         const grouped = filteredCollection.reduce((groups, item) => {
-            const value = normalizeCustomFieldValues(item.customFields)[fieldId]?.trim() || t('collection.unsetGroup', 'Unassigned');
+            const value = normalizeCustomFieldValues(item.customFields)[fieldId]?.trim() || unassignedGroup;
             (groups[value] ||= []).push(item);
             return groups;
         }, Object.create(null) as Record<string, CollectionItem[]>);
 
         return Object.fromEntries(
             Object.entries(grouped)
-                .sort(([a], [b]) => a.localeCompare(b))
+                .sort(([a], [b]) => {
+                    if (a === unassignedGroup) return -1;
+                    if (b === unassignedGroup) return 1;
+                    return a.localeCompare(b);
+                })
                 .map(([group, items]) => [group, items.sort((a, b) => a.album.title.localeCompare(b.album.title))]),
         );
     }, [filteredCollection, groupBy, groupedByArtist, t]);
