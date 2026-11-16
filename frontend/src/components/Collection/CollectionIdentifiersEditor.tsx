@@ -4,7 +4,7 @@ import axios from 'axios';
 import { useTranslation } from 'react-i18next';
 import { toastService } from '../../utils/toast';
 import type { CollectionItem } from '../../types/collection.types';
-import SpecRow from './SpecRow';
+import SpecRow from '../Common/FieldRow';
 import BarcodeScannerModal from '../Modal/BarcodeScannerModal';
 
 interface CollectionIdentifiersEditorProps {

@@ -4,8 +4,8 @@ import { getItemValue } from '../../../types/collection.types';
 import { getImageUrl } from '../../../utils/imageUrl';
 import { getCollectionItemCover } from '../../../utils/collectionCover';
 import { hasActiveFormatVerificationIssue } from '../../../utils/formatVerification';
-import FormatVerificationBadge from '../FormatVerificationBadge';
-import FormatColorBadge from '../FormatColorBadge';
+import FormatVerificationBadge from '../../Common/FormatVerificationBadge';
+import FormatColorBadge from '../../Common/FormatColorBadge';
 import { formatPurchasePrice } from '../../../utils/purchasePrice';
 import { useCurrency } from '../../../hooks/useCurrency';
 
@@ -54,6 +54,7 @@ const CollectionGridView: React.FC<CollectionGridViewProps> = ({
                                     />
                                 </figure>
                                 <div className="card-body p-3">
+                                    <p className="text-xs text-base-content/70 truncate" title={item.album.artist}>{item.album.artist}</p>
                                     <h2
                                         className="card-title text-sm font-bold leading-tight truncate"
                                         title={item.album.title}

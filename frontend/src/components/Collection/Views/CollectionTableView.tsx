@@ -2,12 +2,13 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CollectionItem, SortColumn, SortOrder } from '../../../types/collection.types';
 import { getItemValue } from '../../../types/collection.types';
-import FormatVerificationBadge from '../FormatVerificationBadge';
-import FormatColorBadge from '../FormatColorBadge';
+import FormatVerificationBadge from '../../Common/FormatVerificationBadge';
+import FormatColorBadge from '../../Common/FormatColorBadge';
 import { useCurrency } from '../../../hooks/useCurrency';
 import { getImageUrl } from '../../../utils/imageUrl';
 import { getCollectionItemCover } from '../../../utils/collectionCover';
 import { formatPurchasePrice } from '../../../utils/purchasePrice';
+import { stripDiscogsSuffix } from '../../../utils/formatters';
 
 interface CollectionTableViewProps {
     items: CollectionItem[];
@@ -51,7 +52,11 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
     const { formatValue } = useCurrency();
     return (
         <div className="overflow-x-auto">
-            <table className="table w-full">
+            <table className="table table-fixed w-full min-w-300">
+                <colgroup>
+                    <col className="w-20" /><col /><col /><col className="w-36" /><col className="w-36" />
+                    <col className="w-36" /><col className="w-20" /><col className="w-28" /><col className="w-32" /><col className="w-28" />
+                </colgroup>
                 <thead>
                     <tr>
                         <th>{t('album.cover')}</th>
@@ -74,6 +79,7 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                             {t('common.format')} <SortIcon state={getSortIcon('format')} />
                         </th>
                         <th>{t('collection.catno', 'Catalog number')}</th>
+                        <th className="cursor-pointer" onClick={() => onSort('label')}>{t('album.label')} <SortIcon state={getSortIcon('label')} /></th>
                         <th
                             className="cursor-pointer hover:bg-base-200"
                             onClick={() => onSort('year')}
@@ -140,6 +146,9 @@ const CollectionTableView: React.FC<CollectionTableViewProps> = ({
                                 ) : (
                                     <span className="text-base-content/30">—</span>
                                 )}
+                            </td>
+                            <td>
+                                {item.album.labels?.[0]?.name ? stripDiscogsSuffix(item.album.labels[0].name) : '—'}
                             </td>
                             <td>
                                 {item.album.year ? (

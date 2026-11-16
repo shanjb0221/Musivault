@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { toastService } from '../../utils/toast';
 import type { CollectionItem, PurchaseCurrency } from '../../types/collection.types';
 import { PURCHASE_CURRENCIES } from '../../utils/purchasePrice';
-import SpecRow from './SpecRow';
+import SpecRow from '../Common/FieldRow';
 
 interface PurchasePriceEditorProps {
     item: CollectionItem;

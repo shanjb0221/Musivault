@@ -160,6 +160,9 @@ const collectionItemSchema = new Schema<ICollectionItem>({
 
 collectionItemSchema.index({ user: 1, catno: 1 });
 collectionItemSchema.index({ user: 1, isbn: 1 });
+// Every read starts from a user and orders by date added: the community feed,
+// the latest additions per public collection, a shared collection's listing.
+collectionItemSchema.index({ user: 1, addedAt: -1 });
 
 const CollectionItem = mongoose.model<ICollectionItem>(
   "CollectionItem",

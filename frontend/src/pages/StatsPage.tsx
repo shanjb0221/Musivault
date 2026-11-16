@@ -1,149 +1,32 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import axios from 'axios';
+import React, { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useCollectionData } from '../hooks/collection/useCollectionData';
 import { useCollectionStats } from '../hooks/collection/useCollectionStats';
-import CollectionStats from '../components/Collection/CollectionStats';
-import { getItemValue, type CollectionItem } from '../types/collection.types';
+import { useCollectionSyncInfo } from '../hooks/collection/useCollectionSyncInfo';
+import { useValueHistory } from '../hooks/collection/useValueHistory';
+import { useRefreshOnVisible } from '../hooks/useRefreshOnVisible';
+import StatsKpiRow from '../components/Stats/StatsKpiRow';
+import DistributionSection from '../components/Stats/DistributionSection';
+import TopValueItems from '../components/Stats/TopValueItems';
+import PurchasePriceChart from '../components/Stats/PurchasePriceChart';
 import { useCurrency } from '../hooks/useCurrency';
-
-interface CollectionSyncInfo {
-    nextAutoSyncAt: string | null;
-    lastSyncedAt: string | null;
-    ttlHours: number;
-}
-
-interface ValuePoint {
-    date: string;
-    value: number;
-}
-
-interface EvolutionChartProps {
-    data: ValuePoint[];
-    gradientId: string;
-    color: string;
-    formatAmount: (value: number) => string;
-    valueLabel: string;
-    dateLabel: string;
-}
-
-const buildCumulativeSeries = (
-    collection: CollectionItem[],
-    getAmount: (item: CollectionItem) => number | null,
-): ValuePoint[] => {
-    const dailyTotals: Record<string, number> = {};
-    const sorted = [...collection].sort(
-        (a, b) => new Date(a.addedAt).getTime() - new Date(b.addedAt).getTime(),
-    );
-
-    for (const item of sorted) {
-        const amount = getAmount(item);
-        if (amount === null || !Number.isFinite(amount)) continue;
-
-        const date = new Date(item.addedAt);
-        const dateKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-        dailyTotals[dateKey] = (dailyTotals[dateKey] || 0) + amount;
-    }
-
-    let cumulative = 0;
-    return Object.entries(dailyTotals)
-        .sort(([a], [b]) => a.localeCompare(b))
-        .map(([date, dailyValue]) => {
-            cumulative += dailyValue;
-            return { date, value: Math.round(cumulative * 100) / 100 };
-        });
-};
-
-const EvolutionChart: React.FC<EvolutionChartProps> = ({
-    data,
-    gradientId,
-    color,
-    formatAmount,
-    valueLabel,
-    dateLabel,
-}) => (
-    <div className="w-full h-[300px] md:h-[360px]">
-        <ResponsiveContainer width="100%" height="100%">
-            <AreaChart
-                data={data}
-                margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
-            >
-                <defs>
-                    <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={color} stopOpacity={0.8} />
-                        <stop offset="95%" stopColor={color} stopOpacity={0} />
-                    </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="oklch(var(--bc) / 0.1)" vertical={false} />
-                <XAxis
-                    dataKey="date"
-                    stroke="oklch(var(--bc) / 0.5)"
-                    fontSize={12}
-                    tickMargin={10}
-                    tickFormatter={(value) => {
-                        const date = new Date(value);
-                        return `${date.getMonth() + 1}/${date.getDate()}/${date.getFullYear().toString().slice(2)}`;
-                    }}
-                />
-                <YAxis
-                    stroke="oklch(var(--bc) / 0.5)"
-                    fontSize={12}
-                    tickFormatter={formatAmount}
-                />
-                <Tooltip
-                    contentStyle={{
-                        backgroundColor: 'oklch(var(--b2))',
-                        borderColor: 'oklch(var(--b3))',
-                        borderRadius: '0.5rem',
-                        color: 'oklch(var(--bc))',
-                    }}
-                    itemStyle={{ color }}
-                    formatter={(value) => {
-                        const numericValue = typeof value === 'number' ? value : Number(value);
-                        return [formatAmount(Number.isFinite(numericValue) ? numericValue : 0), valueLabel];
-                    }}
-                    labelFormatter={(label) => `${dateLabel}: ${label}`}
-                />
-                <Area
-                    type="monotone"
-                    dataKey="value"
-                    stroke={color}
-                    strokeWidth={3}
-                    fillOpacity={1}
-                    fill={`url(#${gradientId})`}
-                />
-            </AreaChart>
-        </ResponsiveContainer>
-    </div>
-);
 
 const StatsPage: React.FC = () => {
     const { t, i18n } = useTranslation();
-    const { collection, isLoading } = useCollectionData();
+    const { collection, isLoading, refreshCollection } = useCollectionData();
     const stats = useCollectionStats(collection);
-    const [syncInfo, setSyncInfo] = useState<CollectionSyncInfo | null>(null);
-    const { formatValue, getValue, preferredCurrency, rates } = useCurrency();
+    const syncInfo = useCollectionSyncInfo(collection.length > 0);
+    const { points, reload } = useValueHistory();
+    const { formatValue, formatCompactValue } = useCurrency();
 
-    useEffect(() => {
-        const loadSyncInfo = async () => {
-            try {
-                const { data } = await axios.get<CollectionSyncInfo>('/api/collection/sync-info', {
-                    withCredentials: true,
-                });
-                setSyncInfo(data);
-            } catch (error) {
-                console.error('Failed to load collection sync info:', error);
-                setSyncInfo(null);
-            }
-        };
-
-        if (collection.length > 0) {
-            loadSyncInfo();
-        } else {
-            setSyncInfo(null);
-        }
-    }, [collection]);
+    // The chart reads the snapshot table, the KPIs read the collection. Refresh
+    // both together or the last point of the curve stops matching the total
+    // value tile right above it.
+    useRefreshOnVisible(useCallback(() => {
+        void reload();
+        void refreshCollection();
+    }, [reload, refreshCollection]));
 
     const formatDateTime = (value: string) => {
         return new Date(value).toLocaleString(i18n.language, {
@@ -154,28 +37,6 @@ const StatsPage: React.FC = () => {
             minute: '2-digit',
         });
     };
-
-    const chartData = useMemo(() => {
-        if (!collection || collection.length === 0) return [];
-        return buildCumulativeSeries(collection, getItemValue);
-    }, [collection]);
-
-    const purchaseChartData = useMemo(() => {
-        if (!collection.length || !rates) return [];
-
-        return buildCumulativeSeries(collection, (item) => {
-            if (item.purchasePrice === null || item.purchasePrice === undefined || !item.purchaseCurrency) {
-                return null;
-            }
-            if (!rates[item.purchaseCurrency]) return null;
-            return getValue(item.purchasePrice, item.purchaseCurrency);
-        });
-    }, [collection, getValue, rates]);
-
-    const purchaseTotal = purchaseChartData.length > 0
-        ? purchaseChartData[purchaseChartData.length - 1].value
-        : 0;
-    const formatPurchaseValue = (value: number) => formatValue(value, preferredCurrency);
 
     if (isLoading && collection.length === 0) {
         return (
@@ -193,53 +54,97 @@ const StatsPage: React.FC = () => {
                 <p className="text-base-content/60 mt-2">{t('stats.subtitle')}</p>
             </div>
 
-            <CollectionStats stats={stats} desktopExpanded />
+            <StatsKpiRow stats={stats} />
 
-            {(chartData.length > 0 || purchaseChartData.length > 0) && (
-                <div className="grid grid-cols-1 gap-6">
-                    {chartData.length > 0 && (
-                        <div className="bg-base-100 rounded-box shadow-lg p-4 md:p-6 min-w-0">
-                            <div className="mb-6 flex flex-col gap-1">
-                                <h2 className="text-xl font-bold">{t('stats.evolutionTitle')}</h2>
-                                <p className="text-lg font-semibold text-warning">
-                                    {t('stats.totalValue')}: {stats.totalValue > 0 ? formatValue(stats.totalValue) : '—'}
-                                </p>
-                                <p className="text-sm text-base-content/70">
-                                    {t('stats.nextAutoSync')}: {syncInfo?.nextAutoSyncAt
-                                        ? formatDateTime(syncInfo.nextAutoSyncAt)
-                                        : t('stats.noAutoSyncScheduled')}
-                                </p>
-                            </div>
-                            <EvolutionChart
-                                data={chartData}
-                                gradientId="collection-value-gradient"
-                                color="oklch(var(--p))"
-                                formatAmount={formatValue}
-                                valueLabel={t('stats.value')}
-                                dateLabel={t('stats.chartDateLabel')}
-                            />
-                        </div>
-                    )}
-                    {purchaseChartData.length > 0 && (
-                        <div className="bg-base-100 rounded-box shadow-lg p-4 md:p-6 min-w-0">
-                            <div className="mb-6 flex flex-col gap-1">
-                                <h2 className="text-xl font-bold">{t('stats.purchaseEvolutionTitle')}</h2>
-                                <p className="text-lg font-semibold text-success">
-                                    {t('stats.totalPurchasePrice')}: {formatPurchaseValue(purchaseTotal)}
-                                </p>
-                            </div>
-                            <EvolutionChart
-                                data={purchaseChartData}
-                                gradientId="purchase-price-gradient"
-                                color="oklch(var(--su))"
-                                formatAmount={formatPurchaseValue}
-                                valueLabel={t('stats.purchasePrice')}
-                                dateLabel={t('stats.chartDateLabel')}
-                            />
-                        </div>
-                    )}
+            <DistributionSection stats={stats} />
+
+            <TopValueItems collection={collection} />
+
+            {/* Evolution Graph Section. Two points minimum: a single one draws
+                no line and reads as a broken chart rather than a young one. */}
+            {points.length > 1 && (
+                <div className="bg-base-100 rounded-box shadow-panel p-4 md:p-6">
+                    {/* The sync belongs here rather than beside the record count:
+                        refresh-prices is what appends a point to this curve, and
+                        it moves nothing else on the page. */}
+                    <div className="mb-6 flex flex-col gap-1">
+                        <h2 className="text-xl font-bold">{t('stats.evolutionTitle')}</h2>
+                        <p className="text-sm text-base-content/60">
+                            {t('stats.nextAutoSync')}: {syncInfo?.nextAutoSyncAt
+                                ? formatDateTime(syncInfo.nextAutoSyncAt)
+                                : t('stats.noAutoSyncScheduled')}
+                        </p>
+                    </div>
+                    <div className="w-full h-[300px] md:h-[400px]">
+                        <ResponsiveContainer width="100%" height="100%">
+                            <AreaChart
+                                data={points}
+                                margin={{
+                                    top: 10,
+                                    right: 10,
+                                    left: 0,
+                                    bottom: 0,
+                                }}
+                            >
+                                <defs>
+                                    <linearGradient id="colorValue" x1="0" y1="0" x2="0" y2="1">
+                                        {/* Using Tailwind/DaisyUI primary color with opacity */}
+                                        <stop offset="5%" stopColor="var(--color-primary)" stopOpacity={0.8} />
+                                        <stop offset="95%" stopColor="var(--color-primary)" stopOpacity={0} />
+                                    </linearGradient>
+                                </defs>
+                                <CartesianGrid strokeDasharray="3 3" stroke="color-mix(in oklab, var(--color-base-content) 10%, transparent)" vertical={false} />
+                                <XAxis
+                                    dataKey="date"
+                                    stroke="color-mix(in oklab, var(--color-base-content) 50%, transparent)"
+                                    fontSize={12}
+                                    tickMargin={10}
+                                    minTickGap={24}
+                                    tickFormatter={(val) => {
+                                        // Shorten date for small screens or standard format
+                                        const d = new Date(val);
+                                        return `${d.getMonth() + 1}/${d.getDate()}/${d.getFullYear().toString().slice(2)}`;
+                                    }}
+                                />
+                                {/* Compact ticks ("$1.9K"): a full "$1,900.00" overflows the
+                                    axis box on a phone and loses its leading digits. The
+                                    tooltip below still gives the exact amount.
+                                    width="auto" because label length follows the currency:
+                                    "$1.4K" is narrow, "CHF 123.4K" is not, and a fixed
+                                    width either clips the latter or wastes space on the
+                                    former. */}
+                                <YAxis
+                                    stroke="color-mix(in oklab, var(--color-base-content) 50%, transparent)"
+                                    fontSize={12}
+                                    tickLine={false}
+                                    width="auto"
+                                    tickFormatter={(val) => formatCompactValue(val)}
+                                />
+                                <Tooltip
+                                    contentStyle={{
+                                        backgroundColor: 'var(--color-base-200)',
+                                        borderColor: 'var(--color-base-300)',
+                                        borderRadius: '0.5rem',
+                                        color: 'var(--color-base-content)'
+                                    }}
+                                    itemStyle={{ color: 'var(--color-primary)' }}
+                                    formatter={(value) => [formatValue(Number(value)), t('stats.value')]}
+                                    labelFormatter={(label) => `${t('stats.chartDateLabel')}: ${label}`}
+                                />
+                                <Area
+                                    type="monotone"
+                                    dataKey="value"
+                                    stroke="var(--color-primary)"
+                                    strokeWidth={3}
+                                    fillOpacity={1}
+                                    fill="url(#colorValue)"
+                                />
+                            </AreaChart>
+                        </ResponsiveContainer>
+                    </div>
                 </div>
             )}
+            <PurchasePriceChart collection={collection} />
         </div>
     );
 };

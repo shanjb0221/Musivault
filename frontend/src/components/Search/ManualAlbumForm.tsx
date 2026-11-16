@@ -1,11 +1,11 @@
 import React, { useState, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import axios from 'axios';
+import { addManualAlbum } from '../../api/collection';
+import { isApiError } from '../../api/errors';
 import { toastService } from '../../utils/toast';
 import { Upload, X, Music, ScanBarcode } from 'lucide-react';
 import BarcodeScannerModal from '../Modal/BarcodeScannerModal';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '';
 
 const FORMATS = ['Vinyl', 'CD', 'Cassette'];
 
@@ -18,10 +18,10 @@ const ManualAlbumForm: React.FC = () => {
     const [format, setFormat] = useState(FORMATS[0]);
     const [catno, setCatno] = useState('');
     const [isbn, setIsbn] = useState('');
+    const [isScannerOpen, setIsScannerOpen] = useState(false);
     const [coverFile, setCoverFile] = useState<File | null>(null);
     const [coverPreview, setCoverPreview] = useState<string | null>(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const [isScannerOpen, setIsScannerOpen] = useState(false);
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -68,12 +68,7 @@ const ManualAlbumForm: React.FC = () => {
                 formData.append('cover', coverFile);
             }
 
-            await axios.post(`${API_BASE_URL}/api/collection/manual`, formData, {
-                withCredentials: true,
-                headers: {
-                    'Content-Type': 'multipart/form-data'
-                }
-            });
+            await addManualAlbum(formData);
 
             toastService.success(t('search.manualSuccess', { title: title.trim() }));
 
@@ -91,8 +86,9 @@ const ManualAlbumForm: React.FC = () => {
             }
         } catch (err) {
             console.error('Error adding manual album:', err);
-            if (axios.isAxiosError(err) && err.response?.data?.message) {
-                toastService.error(err.response.data.message);
+            // Covers the 413 the upload middleware returns for oversized files.
+            if (isApiError(err) && err.serverMessage) {
+                toastService.error(err.serverMessage);
             } else {
                 toastService.error(t('search.manualError'));
             }
@@ -103,8 +99,8 @@ const ManualAlbumForm: React.FC = () => {
 
     return (
         <>
-            <form onSubmit={handleSubmit} className="max-w-xl mx-auto">
-            <div className="card bg-base-200 shadow-xl">
+        <form onSubmit={handleSubmit} className="max-w-xl mx-auto">
+            <div className="card bg-base-200 shadow-card">
                 <div className="card-body">
                     <h3 className="card-title text-lg mb-4">
                         <Music className="w-5 h-5" />
@@ -112,14 +108,14 @@ const ManualAlbumForm: React.FC = () => {
                     </h3>
 
                     {/* Cover Image Upload */}
-                    <div className="form-control mb-4">
-                        <label className="label">
-                            <span className="label-text">{t('search.coverImage')}</span>
-                            <span className="label-text-alt text-gray-500">{t('search.optional')}</span>
+                    <div className="flex flex-col mb-4">
+                        <label className="label w-full justify-between">
+                            <span className="text-sm">{t('search.coverImage')}</span>
+                            <span className="text-xs text-base-content/50">{t('search.optional')}</span>
                         </label>
                         <div className="flex flex-col sm:flex-row items-center gap-4">
                             {/* Preview or Placeholder */}
-                            <div className="relative w-24 h-24 rounded-lg overflow-hidden bg-base-300 flex items-center justify-center">
+                            <div className="relative w-24 h-24 rounded-box overflow-hidden bg-base-300 flex items-center justify-center">
                                 {coverPreview ? (
                                     <>
                                         <img
@@ -136,7 +132,7 @@ const ManualAlbumForm: React.FC = () => {
                                         </button>
                                     </>
                                 ) : (
-                                    <Music className="w-8 h-8 text-gray-500" />
+                                    <Music className="w-8 h-8 text-base-content/50" />
                                 )}
                             </div>
 
@@ -157,7 +153,7 @@ const ManualAlbumForm: React.FC = () => {
                                     <Upload className="w-4 h-4" />
                                     {t('search.uploadCover')}
                                 </label>
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-base-content/50">
                                     {t('search.coverHint')}
                                 </p>
                             </div>
@@ -165,60 +161,60 @@ const ManualAlbumForm: React.FC = () => {
                     </div>
 
                     {/* Album Title */}
-                    <div className="form-control">
+                    <div className="flex flex-col">
                         <label className="label">
-                            <span className="label-text">{t('common.album')} *</span>
+                            <span className="text-sm">{t('common.album')} *</span>
                         </label>
                         <input
                             type="text"
                             value={title}
                             onChange={(e) => setTitle(e.target.value)}
                             placeholder={t('search.albumPlaceholder')}
-                            className="input input-bordered w-full"
+                            className="input w-full"
                             required
                         />
                     </div>
 
                     {/* Artist */}
-                    <div className="form-control">
+                    <div className="flex flex-col">
                         <label className="label">
-                            <span className="label-text">{t('common.artist')} *</span>
+                            <span className="text-sm">{t('common.artist')} *</span>
                         </label>
                         <input
                             type="text"
                             value={artist}
                             onChange={(e) => setArtist(e.target.value)}
                             placeholder={t('search.artistPlaceholder')}
-                            className="input input-bordered w-full"
+                            className="input w-full"
                             required
                         />
                     </div>
 
                     {/* Year */}
-                    <div className="form-control">
-                        <label className="label">
-                            <span className="label-text">{t('common.year')}</span>
-                            <span className="label-text-alt text-gray-500">{t('search.optional')}</span>
+                    <div className="flex flex-col">
+                        <label className="label w-full justify-between">
+                            <span className="text-sm">{t('common.year')}</span>
+                            <span className="text-xs text-base-content/50">{t('search.optional')}</span>
                         </label>
                         <input
                             type="text"
                             value={year}
                             onChange={(e) => setYear(e.target.value)}
                             placeholder="2024"
-                            className="input input-bordered w-full"
+                            className="input w-full"
                             maxLength={4}
                         />
                     </div>
 
                     {/* Format */}
-                    <div className="form-control">
+                    <div className="flex flex-col">
                         <label className="label">
-                            <span className="label-text">{t('common.format')} *</span>
+                            <span className="text-sm">{t('common.format')} *</span>
                         </label>
                         <select
                             value={format}
                             onChange={(e) => setFormat(e.target.value)}
-                            className="select select-bordered w-full"
+                            className="select w-full"
                         >
                             {FORMATS.map((f) => (
                                 <option key={f} value={f}>
@@ -228,47 +224,20 @@ const ManualAlbumForm: React.FC = () => {
                         </select>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="form-control">
-                            <label className="label">
-                                <span className="label-text">{t('collection.catno', 'Catalog number')}</span>
-                                <span className="label-text-alt text-gray-500">{t('search.optional')}</span>
-                            </label>
-                            <input
-                                type="text"
-                                value={catno}
-                                onChange={(e) => setCatno(e.target.value)}
-                                className="input input-bordered w-full"
-                                maxLength={100}
-                            />
-                        </div>
-                        <div className="form-control">
-                            <label className="label">
-                                <span className="label-text">ISBN</span>
-                                <span className="label-text-alt text-gray-500">{t('search.optional')}</span>
-                            </label>
-                            <div className="join w-full">
-                                <input
-                                    type="text"
-                                    value={isbn}
-                                    onChange={(e) => setIsbn(e.target.value)}
-                                    className="input input-bordered join-item min-w-0 flex-1"
-                                    maxLength={32}
-                                />
-                                <button
-                                    type="button"
-                                    className="btn btn-outline join-item"
-                                    onClick={() => setIsScannerOpen(true)}
-                                    title={t('collection.scanIsbn', 'Scan ISBN')}
-                                    aria-label={t('collection.scanIsbn', 'Scan ISBN')}
-                                >
-                                    <ScanBarcode className="w-4 h-4" />
-                                </button>
-                            </div>
-                        </div>
-                    </div>
-
                     {/* Submit Button */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <label className="flex flex-col gap-1">
+                            <span className="text-sm">{t('collection.catno')}</span>
+                            <input className="input w-full" maxLength={100} value={catno} onChange={event => setCatno(event.target.value)} />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                            <span className="text-sm">ISBN</span>
+                            <div className="join w-full">
+                                <input className="input join-item min-w-0 flex-1" maxLength={32} value={isbn} onChange={event => setIsbn(event.target.value)} />
+                                <button type="button" className="btn join-item" onClick={() => setIsScannerOpen(true)} aria-label={t('collection.scanIsbn')}><ScanBarcode size={16} /></button>
+                            </div>
+                        </label>
+                    </div>
                     <div className="card-actions justify-end mt-6">
                         <button
                             type="submit"
@@ -284,12 +253,8 @@ const ManualAlbumForm: React.FC = () => {
                     </div>
                 </div>
             </div>
-            </form>
-            <BarcodeScannerModal
-                isOpen={isScannerOpen}
-                onClose={() => setIsScannerOpen(false)}
-                onScanSuccess={setIsbn}
-            />
+        </form>
+        <BarcodeScannerModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} onScanSuccess={setIsbn} />
         </>
     );
 };
