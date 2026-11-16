@@ -26,11 +26,12 @@ import { logger } from '../config/logger.config';
 // Load environment variables
 dotenv.config({ path: path.join(__dirname, '../../.env') });
 
+const DISCOGS_KEY = process.env.DISCOGS_KEY;
 const DISCOGS_SECRET = process.env.DISCOGS_SECRET;
 const DISCOGS_PAT = process.env.DISCOGS_PAT;
 
-if (!DISCOGS_SECRET) {
-    logger.error('❌ DISCOGS_SECRET is missing in .env');
+if (!DISCOGS_KEY || !DISCOGS_SECRET) {
+    logger.error('❌ DISCOGS_KEY or DISCOGS_SECRET is missing in .env');
     process.exit(1);
 }
 
@@ -79,7 +80,7 @@ async function fetchWithRetry(discogsId: number, retries: number = 0): Promise<D
     try {
         const response = await axios.get<DiscogsRelease>(`https://api.discogs.com/releases/${discogsId}`, {
             headers: {
-                'Authorization': `Discogs token=${DISCOGS_SECRET}`,
+                'Authorization': `Discogs key=${DISCOGS_KEY}, secret=${DISCOGS_SECRET}`,
                 'User-Agent': 'Musivault/1.5 (+https://github.com/Musivault)'
             }
         });
@@ -160,7 +161,7 @@ function formatMissingFields(missing: MissingFields): string {
     return fields.join(', ');
 }
 
-export async function migrateAlbumData(isStandalone = false) {
+export async function migrateAlbumData(isStandalone = false, options: { labelIdsOnly?: boolean } = {}) {
     if (isStandalone) {
         await connectDB();
     }
@@ -194,13 +195,22 @@ export async function migrateAlbumData(isStandalone = false) {
 
             // 1. Determine what is missing
             const missingAlbumFields = checkMissingFields(album);
+            // The label-id migration must only enrich labels, including for
+            // releases whose tracklist or other metadata was manually edited.
+            if (options.labelIdsOnly || album.lastEditedBy) {
+                missingAlbumFields.styles = false;
+                missingAlbumFields.tracklist = false;
+                missingAlbumFields.labels = false;
+                missingAlbumFields.cover_image = false;
+                missingAlbumFields.year = false;
+            }
             const needsAlbumUpdate = hasMissingFields(missingAlbumFields);
             
             const hasFormatText = item.format?.text && item.format.text.trim() !== '';
             const hasFormatDescriptions = item.format?.descriptions && item.format.descriptions.length > 0;
-            const needsFormatUpdate = !hasFormatText && !hasFormatDescriptions;
+            const needsFormatUpdate = !options.labelIdsOnly && !hasFormatText && !hasFormatDescriptions;
             
-            const needsPriceUpdate = item.priceCache?.veryGoodPlus === undefined;
+            const needsPriceUpdate = !options.labelIdsOnly && item.priceCache?.veryGoodPlus === undefined;
 
             if (!needsAlbumUpdate && !needsFormatUpdate && !needsPriceUpdate) {
                 fullySkippedCount++;
@@ -230,7 +240,7 @@ export async function migrateAlbumData(isStandalone = false) {
                         }
 
                         // Update tracklist
-                        const tracklistNeedsArtist = album.tracklist?.some((t: any) => !t.artist || t.artist === '');
+                        const tracklistNeedsArtist = !options.labelIdsOnly && !album.lastEditedBy && album.tracklist?.some((t: any) => !t.artist || t.artist === '');
                         if ((missingAlbumFields.tracklist || tracklistNeedsArtist) && data.tracklist?.length) {
                             album.tracklist = data.tracklist.map(t => ({
                                 position: t.position || '',
@@ -363,6 +373,7 @@ export async function migrateAlbumData(isStandalone = false) {
 
             } catch (error: any) {
                 logger.error({ err: error }, `  ❌ Failed`);
+                if (error.response?.status === 401 || error.response?.status === 403) throw error;
                 errorCount++;
                 await sleep(RATE_LIMIT_DELAY_MS);
             }
@@ -378,6 +389,7 @@ export async function migrateAlbumData(isStandalone = false) {
 
     } catch (error) {
         logger.error({ err: error }, 'Migration failed');
+        if (!isStandalone) throw error;
         if (isStandalone) process.exit(1);
     } finally {
         if (isStandalone) {

@@ -63,7 +63,7 @@ const MIGRATIONS: MigrationDefinition[] = [
     description: 'Backfill Discogs label ids so albums can link to the label official website',
     type: 'background',
     run: async () => {
-      await migrateAlbumData();
+      await migrateAlbumData(false, { labelIdsOnly: true });
       return 'Label ids backfill complete';
     }
   },
