@@ -100,7 +100,7 @@ const AlbumMetadataEditor: React.FC<AlbumMetadataEditorProps> = ({ item, isOpen,
                         <input className="input input-bordered" value={year} maxLength={100} onChange={(event) => setYear(event.target.value)} />
                     </label>
                     <label className="form-control">
-                        <span className="label-text">{t('album.genres')}</span>
+                        <span className="label-text">{t('album.styles')}</span>
                         <input className="input input-bordered" value={stylesText} placeholder={t('album.stylesHint', 'Separate styles with commas')} onChange={(event) => setStylesText(event.target.value)} />
                     </label>
                 </div>

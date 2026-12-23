@@ -170,10 +170,3 @@ export async function handleOIDCCallback(req: Request, res: Response) {
         res.redirect(`${frontendUrl}/login?error=oidc_failed`);
     }
 }
-
-export async function getOIDCStatus(req: Request, res: Response) {
-    res.json({
-        enabled: isOIDCEnabled(),
-        providerName: process.env.OIDC_PROVIDER_NAME || 'SSO'
-    });
-}

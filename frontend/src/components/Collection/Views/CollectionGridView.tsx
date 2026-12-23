@@ -10,7 +10,7 @@ import { formatPurchasePrice } from '../../../utils/purchasePrice';
 import { useCurrency } from '../../../hooks/useCurrency';
 
 interface CollectionGridViewProps {
-    groupedItems: Record<string, CollectionItem[]>;
+    groupedItems: [string, CollectionItem[]][];
     onItemClick: (item: CollectionItem) => void;
 }
 
@@ -21,8 +21,8 @@ const CollectionGridView: React.FC<CollectionGridViewProps> = ({
     const { formatValue } = useCurrency();
     return (
         <div className="space-y-10">
-            {Object.entries(groupedItems).map(([artist, items]) => (
-                <div key={artist}>
+            {groupedItems.map(([artist, items], index) => (
+                <div key={`${index}:${artist}`}>
                     <h2 className="text-2xl font-bold mb-4 pb-2 border-b-2 border-primary/50">
                         {artist}
                     </h2>

@@ -11,10 +11,12 @@ import PublicAlbumModal from '../Modal/PublicAlbumModal';
 import { useCollectionFilters } from '../../hooks/collection/useCollectionFilters';
 import { useCollectionSort } from '../../hooks/collection/useCollectionSort';
 import { useCollectionStats } from '../../hooks/collection/useCollectionStats';
+import { useTableColumns } from '../../hooks/collection/useTableColumns';
+import { useArtistSortPreference } from '../../hooks/useArtistSortPreference';
+import { toastService } from '../../utils/toast';
 import type { CollectionItem, LayoutType, CollectionViewMode } from '../../types/collection.types';
 import { hasActiveFormatVerificationIssue } from '../../utils/formatVerification';
-import { getCustomFields } from '../../api/customFields';
-import type { CustomFieldDefinition } from '../../types/customFields.types';
+import { compareArtistNames } from '../../utils/artistSort';
 import { normalizeCustomFieldValues } from '../../utils/customFields';
 
 type GroupBy = 'artist' | `custom:${string}`;
@@ -66,20 +68,11 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         readOnly ? '' : (sessionStorage.getItem(SEARCH_STORAGE_KEY) || '')
     );
     const [selectedItem, setSelectedItem] = useState<CollectionItem | null>(null);
-    const [customFields, setCustomFields] = useState<CustomFieldDefinition[]>([]);
     const [groupBy, setGroupBy] = useState<GroupBy>(() => {
         if (readOnly) return 'artist';
         const stored = sessionStorage.getItem(GROUP_STORAGE_KEY);
         return stored === 'artist' || stored?.startsWith('custom:') ? stored as GroupBy : 'artist';
     });
-    useEffect(() => {
-        if (readOnly) return;
-        getCustomFields().then((fields) => {
-            const groupable = fields.filter(field => field.type === 'text');
-            setCustomFields(groupable);
-            setGroupBy(current => current === 'artist' || groupable.some(field => `custom:${field._id}` === current) ? current : 'artist');
-        }).catch(error => console.error('Failed to load grouping fields:', error));
-    }, [readOnly]);
     useEffect(() => {
         if (!readOnly) sessionStorage.setItem(GROUP_STORAGE_KEY, groupBy);
     }, [groupBy, readOnly]);
@@ -120,8 +113,18 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         collection,
         isAggregateMode ? '' : deferredSearchTerm
     );
-    const { handleSort, getSortIcon, sortedCollection, resetSort } = useCollectionSort(filteredCollection);
+    const ignoreLeadingArticle = useArtistSortPreference();
+    const { handleSort, getSortIcon, sortedCollection, resetSort } = useCollectionSort(filteredCollection, ignoreLeadingArticle);
     const stats = useCollectionStats(collection);
+    // A public collection keeps the historical columns: a visitor has no
+    // preferences of their own, and the owner's are private.
+    const {
+        columns: tableColumns,
+        customFields,
+        isLoading: isLoadingTableColumns,
+        changeColumns: handleTableColumnsChange,
+        resetColumns: handleResetTableColumns
+    } = useTableColumns(!readOnly, () => toastService.error(t('settings.failedUpdateSetting')));
     // Format mismatches are a private housekeeping signal, so a visitor never gets
     // the toggle even though the shared items carry the flag.
     const issueCount = useMemo(
@@ -131,10 +134,17 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         [collection, readOnly]
     );
 
-    // The grid runs as one uninterrupted flow, so the artist grouping survives only
-    // as the order: every album of an artist still lands side by side.
+    const groupableFields = useMemo(() => customFields.filter(field => field.type === 'text'), [customFields]);
+    useEffect(() => {
+        if (!readOnly && !isLoadingTableColumns && groupBy !== 'artist'
+            && !groupableFields.some(field => groupBy === `custom:${field._id}`)) {
+            setGroupBy('artist');
+        }
+    }, [readOnly, isLoadingTableColumns, groupBy, groupableFields]);
+
     const groupedItems = useMemo(() => {
-        if (groupBy === 'artist') return groupedByArtist;
+        if (groupBy === 'artist') return Object.entries(groupedByArtist)
+            .sort(([a], [b]) => compareArtistNames(a, b, ignoreLeadingArticle));
         const fieldId = groupBy.slice('custom:'.length);
         const groups = new Map<string, CollectionItem[]>();
         const empty: CollectionItem[] = [];
@@ -146,8 +156,9 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         }
         const entries = [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
         if (empty.length) entries.unshift([t('collection.unsetGroup'), empty]);
-        return Object.fromEntries(entries.map(([key, items]) => [key, [...items].sort((a,b) => a.album.title.localeCompare(b.album.title))]));
-    }, [filteredCollection, groupBy, groupedByArtist, t]);
+        for (const [, items] of entries) items.sort((a, b) => a.album.title.localeCompare(b.album.title));
+        return entries;
+    }, [filteredCollection, groupBy, groupedByArtist, ignoreLeadingArticle, t]);
 
     const handleClearAll = () => {
         setSearchTerm('');
@@ -188,6 +199,7 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
         filters.format !== 'all' ||
         filters.decade !== 'all' ||
         filters.addedPeriod !== 'all' ||
+        filters.genre !== 'all' ||
         filters.style !== 'all' ||
         filters.label !== 'all' ||
         filters.issueStatus !== 'all';
@@ -199,6 +211,8 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                 onFiltersChange={setFilters}
                 availableFormats={stats.availableFormats}
                 availableDecades={stats.availableDecades}
+                availableGenres={stats.availableGenres}
+                genreCounts={stats.genreCounts}
                 availableStyles={stats.availableStyles}
                 styleCounts={stats.styleCounts}
                 availableLabels={stats.availableLabels}
@@ -214,6 +228,11 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                 searchPlaceholder={t(SEARCH_PLACEHOLDER_KEYS[viewMode])}
                 layout={isAggregateMode ? undefined : layout}
                 onLayoutChange={isAggregateMode ? undefined : setLayout}
+                tableColumns={readOnly ? undefined : tableColumns}
+                onTableColumnsChange={readOnly ? undefined : handleTableColumnsChange}
+                onResetTableColumns={readOnly ? undefined : handleResetTableColumns}
+                customFields={readOnly ? undefined : customFields}
+                isTableColumnsLoading={!readOnly && isLoadingTableColumns}
             />
 
             {viewMode === 'tracks' ? (
@@ -221,12 +240,14 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                     collection={filteredCollection}
                     searchTerm={deferredSearchTerm}
                     onAlbumClick={handleItemIdClick}
+                    ignoreLeadingArticle={ignoreLeadingArticle}
                 />
             ) : viewMode === 'labels' ? (
                 <CollectionLabelsView
                     collection={filteredCollection}
                     searchTerm={deferredSearchTerm}
                     onItemClick={handleItemIdClick}
+                    ignoreLeadingArticle={ignoreLeadingArticle}
                 />
             ) : (
                 <>
@@ -235,12 +256,12 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                             <span className="text-xs">{t('collection.groupBy')}</span>
                             <select className="select select-sm" value={groupBy} onChange={event => setGroupBy(event.target.value as GroupBy)}>
                                 <option value="artist">{t('common.artist')}</option>
-                                {customFields.map(field => <option key={field._id} value={`custom:${field._id}`}>{field.name}</option>)}
+                                {groupableFields.map(field => <option key={field._id} value={`custom:${field._id}`}>{field.name}</option>)}
                             </select>
                         </label>
                     )}
                     {/* Main content */}
-                    {(layout === 'table' ? sortedCollection.length === 0 : Object.keys(groupedByArtist).length === 0) ? (
+                    {filteredCollection.length === 0 ? (
                         <div className="text-center py-20">
                             <h2 className="text-2xl font-semibold">{t('collection.noResults')}</h2>
                             <p className="mt-2 text-base-content/70">{t('collection.tryAgain')}</p>
@@ -253,6 +274,8 @@ const CollectionContent: React.FC<CollectionContentProps> = ({
                                     onItemClick={handleItemClick}
                                     onSort={handleSort}
                                     getSortIcon={getSortIcon}
+                                    columns={tableColumns}
+                                    customFields={customFields}
                                 />
                             )}
                             {layout === 'grid' && (

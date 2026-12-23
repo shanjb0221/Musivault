@@ -27,6 +27,8 @@ const SelectReleaseModal: React.FC<SelectReleaseModalProps> = ({
     const { t } = useTranslation();
     if (!isOpen) return null;
 
+    if (!isOpen) return null;
+
     return (
         <dialog className="modal modal-open">
             <div className="modal-box w-11/12 max-w-2xl">

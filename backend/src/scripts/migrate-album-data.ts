@@ -56,6 +56,7 @@ interface DiscogsRelease {
     artists?: { name: string }[];
     year?: number;
     images?: { type: string; uri: string }[];
+    genres?: string[];
     styles?: string[];
     tracklist?: { position: string; title: string; duration: string; artists?: { name: string }[] }[];
     labels?: { id?: number; name: string; catno: string }[];
@@ -80,6 +81,8 @@ async function fetchWithRetry(discogsId: number, retries: number = 0): Promise<D
     try {
         const response = await axios.get<DiscogsRelease>(`https://api.discogs.com/releases/${discogsId}`, {
             headers: {
+                // The consumer secret is not a token: `token=` only takes a personal access token,
+                // so key + secret is the form that works without one.
                 'Authorization': `Discogs key=${DISCOGS_KEY}, secret=${DISCOGS_SECRET}`,
                 'User-Agent': 'Musivault/1.5 (+https://github.com/Musivault)'
             }
@@ -124,6 +127,7 @@ async function fetchPriceWithRetry(discogsId: number, retries: number = 0): Prom
 }
 
 interface MissingFields {
+    genres: boolean;
     styles: boolean;
     tracklist: boolean;
     labels: boolean;
@@ -137,6 +141,7 @@ function checkMissingFields(album: any): MissingFields {
     const hasLabels = !!album.labels?.length;
 
     return {
+        genres: !album.genres || album.genres.length === 0,
         styles: !album.styles || album.styles.length === 0,
         tracklist: !album.tracklist || album.tracklist.length === 0,
         labels: !hasLabels,
@@ -152,6 +157,7 @@ function hasMissingFields(missing: MissingFields): boolean {
 
 function formatMissingFields(missing: MissingFields): string {
     const fields: string[] = [];
+    if (missing.genres) fields.push('genres');
     if (missing.styles) fields.push('styles');
     if (missing.tracklist) fields.push('tracklist');
     if (missing.labels) fields.push('labels');
@@ -161,6 +167,7 @@ function formatMissingFields(missing: MissingFields): string {
     return fields.join(', ');
 }
 
+/** Preserve edited metadata and restrict the legacy label-id migration to its original scope. */
 export async function migrateAlbumData(isStandalone = false, options: { labelIdsOnly?: boolean } = {}) {
     if (isStandalone) {
         await connectDB();
@@ -182,9 +189,18 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
         let fullySkippedCount = 0;
         let errorCount = 0;
 
+        // Two collection items can point to the same album (two copies of a record, or
+        // the same record in two collections). populate() hands each item its own
+        // document instance, so saving the second one would fail on a stale __v:
+        // reuse a single instance per album id.
+        const albumsById = new Map<string, any>();
+
         for (let i = 0; i < collectionItems.length; i++) {
             const item = collectionItems[i];
-            const album = item.album as any;
+            const populatedAlbum = item.album as any;
+            const albumId = populatedAlbum?._id?.toString();
+            if (albumId && !albumsById.has(albumId)) albumsById.set(albumId, populatedAlbum);
+            const album = albumId ? albumsById.get(albumId) : populatedAlbum;
             const progress = `[${i + 1}/${collectionItems.length}]`;
 
             if (!album?.discogsId) {
@@ -197,6 +213,7 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
             const missingAlbumFields = checkMissingFields(album);
             // The label-id migration must only enrich labels, including for
             // releases whose tracklist or other metadata was manually edited.
+            if (options.labelIdsOnly) missingAlbumFields.genres = false;
             if (options.labelIdsOnly || album.lastEditedBy) {
                 missingAlbumFields.styles = false;
                 missingAlbumFields.tracklist = false;
@@ -206,7 +223,8 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
             }
             const needsAlbumUpdate = hasMissingFields(missingAlbumFields);
             
-            const hasFormatText = item.format?.text && item.format.text.trim() !== '';
+            // The CSV import used to store the format name as its text ("Vinyl"), with no details
+            const hasFormatText = item.format?.text && item.format.text.trim() !== '' && item.format.text !== item.format.name;
             const hasFormatDescriptions = item.format?.descriptions && item.format.descriptions.length > 0;
             const needsFormatUpdate = !options.labelIdsOnly && !hasFormatText && !hasFormatDescriptions;
             
@@ -232,6 +250,13 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
                         const missingStr = formatMissingFields(missingAlbumFields);
                         logger.info(`  🔍 Needs Album Data (${missingStr})`);
                         
+                        // Update genres
+                        if (missingAlbumFields.genres && data.genres?.length) {
+                            album.genres = data.genres;
+                            albumChanged = true;
+                            logger.info(`  ✅ genres added: ${data.genres.length}`);
+                        }
+
                         // Update styles
                         if (missingAlbumFields.styles && data.styles?.length) {
                             album.styles = data.styles;
@@ -240,8 +265,7 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
                         }
 
                         // Update tracklist
-                        const tracklistNeedsArtist = !options.labelIdsOnly && !album.lastEditedBy && album.tracklist?.some((t: any) => !t.artist || t.artist === '');
-                        if ((missingAlbumFields.tracklist || tracklistNeedsArtist) && data.tracklist?.length) {
+                        if (missingAlbumFields.tracklist && data.tracklist?.length) {
                             album.tracklist = data.tracklist.map(t => ({
                                 position: t.position || '',
                                 title: t.title || '',
@@ -322,6 +346,20 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
 
                     // Sleep to respect rate limits if we made an API call
                     await sleep(RATE_LIMIT_DELAY_MS);
+
+                    // Save what was just fetched before the price call: a price
+                    // failure (e.g. the release has no marketplace data) must not
+                    // throw away the album or format changes.
+                    if (albumChanged) {
+                        await album.save();
+                        updatedAlbumsCount++;
+                        albumChanged = false;
+                    }
+                    if (itemChanged) {
+                        await item.save();
+                        if (needsFormatUpdate) updatedFormatsCount++;
+                        itemChanged = false;
+                    }
                 }
 
                 // --- Handle Price Data ---
@@ -367,12 +405,14 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
                 
                 if (itemChanged) {
                     await item.save();
-                    if (needsFormatUpdate) updatedFormatsCount++;
+                    // Format changes were already saved and counted above.
                     if (needsPriceUpdate) updatedPricesCount++;
                 }
 
             } catch (error: any) {
                 logger.error({ err: error }, `  ❌ Failed`);
+                // Rejected credentials fail every album the same way: stop, so the runner records
+                // the migration as failed and retries it once the keys are fixed.
                 if (error.response?.status === 401 || error.response?.status === 403) throw error;
                 errorCount++;
                 await sleep(RATE_LIMIT_DELAY_MS);
@@ -389,8 +429,9 @@ export async function migrateAlbumData(isStandalone = false, options: { labelIds
 
     } catch (error) {
         logger.error({ err: error }, 'Migration failed');
+        // Under the runner a swallowed error would be recorded as a success and never retried.
         if (!isStandalone) throw error;
-        if (isStandalone) process.exit(1);
+        process.exit(1);
     } finally {
         if (isStandalone) {
             await mongoose.disconnect();

@@ -11,7 +11,7 @@ import FormatColorBadge from '../../Common/FormatColorBadge';
 import { useCurrency } from '../../../hooks/useCurrency';
 
 interface CollectionListViewProps {
-    groupedItems: Record<string, CollectionItem[]>;
+    groupedItems: [string, CollectionItem[]][];
     onItemClick: (item: CollectionItem) => void;
 }
 
@@ -54,8 +54,8 @@ const CollectionListView: React.FC<CollectionListViewProps> = ({
                     </tr>
                 </thead>
                 <tbody>
-                    {Object.entries(groupedItems).map(([artist, items]) => (
-                        <React.Fragment key={artist}>
+                    {groupedItems.map(([artist, items], index) => (
+                        <React.Fragment key={`${index}:${artist}`}>
                             <tr className="bg-base-200">
                                 <th colSpan={7} className="text-base font-bold text-base-content">
                                     {artist}

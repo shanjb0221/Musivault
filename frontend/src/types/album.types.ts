@@ -15,5 +15,7 @@ export interface AlbumDetails {
     catno?: string;
     isbn?: string;
     images?: { type: string; url: string; thumbnailUrl: string }[];
+    /** Broad Discogs genres, kept apart from the styles shown as "Generi". */
+    genres?: string[];
     availableFormats?: FormatDetails[];
 }

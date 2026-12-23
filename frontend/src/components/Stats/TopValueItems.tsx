@@ -1,3 +1,4 @@
+import { getCollectionItemCover } from '../../utils/collectionCover';
 import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getItemValue } from '../../utils/itemValue';
@@ -45,7 +46,7 @@ const TopValueItems: React.FC<TopValueItemsProps> = ({ collection }) => {
                         <div className="size-11 shrink-0 rounded-field overflow-hidden bg-base-300">
                             <img
                                 ref={revealIfCached}
-                                src={getImageUrl(item.album?.cover_image || '/placeholder-album.svg')}
+                                src={getImageUrl(getCollectionItemCover(item))}
                                 alt=""
                                 loading="lazy"
                                 decoding="async"

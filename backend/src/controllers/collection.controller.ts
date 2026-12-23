@@ -1,20 +1,30 @@
 import { Request, Response } from 'express';
 import type { Express } from 'express';
-import fs from 'fs/promises';
+import axios from 'axios';
+import fs from 'fs';
 import path from 'path';
 import Album, { IAlbum, ITrack, ILabel } from '../models/Album';
-import CollectionItem, { ICollectionItem, IPriceCache, ICoverOverride, PURCHASE_CURRENCIES, PurchaseCurrency } from '../models/CollectionItem';
+import CollectionItem, { ICollectionItem, IAlbumOverrides, ICoverOverride, PURCHASE_CURRENCIES, PurchaseCurrency } from '../models/CollectionItem';
 import { csvImportService } from '../services/import.service';
 import { csvExportService } from '../services/export.service';
-import { getMarketplaceStats, getReleaseDetails } from '../services/discogs.service';
-import { getPriceTTLHours, isPriceStale } from '../utils/price.utils';
+import { getMarketplaceStats, getReleaseDetails, mapReleaseToAlbumUpdate } from '../services/discogs.service';
+import { buildPriceCache, getPriceTTLHours, isPriceStale } from '../utils/price.utils';
 import { getUserStyles } from '../services/collection.service';
-import { cleanAlbumTitle, discogsRequest } from '../utils/discogs.utils';
-import type { DiscogsReleaseResponse, MarketplaceStats } from '../types/discogs.types';
+import { discogsRequest, stripArtistSuffixes } from '../utils/discogs.utils';
+import type { DiscogsReleaseResponse } from '../types/discogs.types';
 import AdminTaskExecution from '../models/AdminTaskExecution';
 import { getValueForItem, getValueHistory, recordValueSnapshot } from '../services/valueSnapshot.service';
 import { validateCustomFieldValues } from './customFields.controller';
+import { COVERS_DIR } from '../config/uploads.config';
 import { logger } from '../config/logger.config';
+import { downloadCoverToLocal } from '../utils/cover.utils';
+import {
+  applyAlbumOverrides,
+  applyAlbumOverridesToAll,
+  buildAlbumOverrides,
+  hasAlbumOverrides,
+  mergeAlbumOverrides
+} from '../utils/albumOverrides.utils';
 
 // ===== Types =====
 
@@ -26,6 +36,7 @@ type AddToCollectionBody = {
   thumb: string;
   cover_image: string;
   format: ICollectionItem['format'];
+  genres?: string[];
   styles?: string[];
   tracklist?: ITrack[];
   labels?: ILabel[];
@@ -57,7 +68,6 @@ const MAX_FORMAT_TEXT_LENGTH = 200;
 const MAX_STYLES = 50;
 const MAX_TRACKS = 500;
 const MAX_LABELS = 50;
-const COVERS_DIR = path.join(__dirname, '../../uploads/covers');
 
 function parseIdentifier(value: unknown, fieldName: string, maxLength: number): { value?: string; error?: string } {
   if (value === undefined || value === null) {
@@ -203,14 +213,14 @@ async function removeUnusedUpload(override?: ICoverOverride | null, excludedItem
     if (remainingUses > 0) return;
 
     const filePath = path.join(COVERS_DIR, path.basename(override.url));
-    await fs.unlink(filePath).catch(() => undefined);
+    await fs.promises.unlink(filePath).catch(() => undefined);
   } catch (error) {
     console.warn('Unable to remove an unused uploaded cover:', error);
   }
 }
 
 async function isValidImageFile(filePath: string): Promise<boolean> {
-  const handle = await fs.open(filePath, 'r');
+  const handle = await fs.promises.open(filePath, 'r');
   try {
     const header = Buffer.alloc(12);
     await handle.read(header, 0, header.length, 0);
@@ -221,23 +231,6 @@ async function isValidImageFile(filePath: string): Promise<boolean> {
   } finally {
     await handle.close();
   }
-}
-
-function buildPriceCache(stats: MarketplaceStats | null): IPriceCache | undefined {
-  if (!stats) return undefined;
-
-  return {
-    mint: stats.mint ?? undefined,
-    nearMint: stats.nearMint ?? undefined,
-    veryGoodPlus: stats.veryGoodPlus ?? undefined,
-    veryGood: stats.veryGood ?? undefined,
-    goodPlus: stats.goodPlus ?? undefined,
-    good: stats.good ?? undefined,
-    fair: stats.fair ?? undefined,
-    poor: stats.poor ?? undefined,
-    currency: stats.currency,
-    updatedAt: new Date(),
-  };
 }
 
 export interface PriceSyncResult {
@@ -418,12 +411,40 @@ export async function streamPriceSync(
 // ===== CSV Import =====
 
 export async function downloadTemplate(req: Request, res: Response) {
-  const csvContent = [
-    'Artist,Album,Year (Optional),Format (Vinyl or CD),Release ID (Optional),Catalog Number (Optional),ISBN (Optional)',
-    'Daft Punk,Discovery,2001,Vinyl,,,',
-    'Radiohead,OK Computer,1997,CD,1252837,CDNODATA 29,',
-    'Pink Floyd,The Dark Side Of The Moon,1973,Vinyl,249504,,'
-  ].join('\n');
+  const headers = [
+    'Artist',
+    'Album',
+    'Format (Vinyl or CD)',
+    'Year (Optional)',
+    'Release ID (Optional)',
+    'Catalog Number (Optional)',
+    'Label (Optional)',
+    'Genres (Optional)',
+    'Value (Optional)',
+    'Tracklist (Optional)',
+    'Manual (Optional)',
+    'Media Condition (Optional)',
+    'Sleeve Condition (Optional)',
+    'Cover Base64 (Optional)',
+    'ISBN (Optional)',
+    'Purchase Price (Optional)',
+    'Purchase Currency (Optional)'
+  ];
+
+  const rows = [
+    ['Daft Punk', 'Discovery', 'Vinyl', '2001', '', '', '', '', '', '', '', '', '', ''],
+    ['Radiohead', 'OK Computer', 'CD', '1997', '1252837', 'CDNODATA 29', 'Parlophone', 'Alternative Rock', '', '', '', 'NM', 'VG+', ''],
+    ['Pink Floyd', 'The Dark Side Of The Moon', 'Vinyl', '1973', '249504', '', 'Harvest', 'Psychedelic Rock', '', '', '', '', '', ''],
+    ['Local Band', 'Live at Home', 'Cassette', '2020', '', '', 'Self-released', 'Rock', '12.50', '[]', 'true', '', '', '']
+  ];
+
+  const escape = (value: string) => /[",\n\r]/.test(value)
+    ? `"${value.replace(/"/g, '""')}"`
+    : value;
+
+  const csvContent = [headers, ...rows.map(row => [...row, '', '', ''])]
+    .map(columns => columns.map(escape).join(','))
+    .join('\n');
 
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="musivault_import_template.csv"');
@@ -438,9 +459,10 @@ export async function exportCollectionCSV(req: Request, res: Response) {
     }
 
     const csvContent = await csvExportService.buildCollectionCsv(req.user._id);
-    const date = new Date().toISOString().slice(0, 10);
+    // Date and time, so several exports in one day keep separate files.
+    const timestamp = new Date().toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
     const safeUsername = String(req.user.username || 'collection').replace(/[^a-zA-Z0-9_-]/g, '_');
-    const filename = `musivault_${safeUsername}_${date}.csv`;
+    const filename = `musivault_${safeUsername}_${timestamp}.csv`;
 
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -586,6 +608,9 @@ export async function getMyCollection(req: Request, res: Response) {
     }
 
     let collection = await query.exec();
+    // Local edits live on the item, not on the shared album: lay them over the
+    // populated album before filtering, sorting and replying.
+    collection = applyAlbumOverridesToAll(collection);
 
     // Filter by style if provided
     if (style && typeof style === 'string') {
@@ -629,7 +654,7 @@ export async function getCollectionItemById(req: Request, res: Response) {
       return;
     }
 
-    res.status(200).json(item);
+    res.status(200).json(applyAlbumOverrides(item));
   } catch (error) {
     logger.error({ err: error }, 'Error fetching collection item');
     res.status(500).json({ error: 'Failed to fetch collection item' });
@@ -643,7 +668,7 @@ export async function addToCollection(req: Request, res: Response) {
       return;
     }
 
-    const { discogsId, title, artist, year, thumb, cover_image, format, styles, tracklist, labels, mediaCondition, sleeveCondition, catno, isbn } = req.body as AddToCollectionBody;
+    const { discogsId, title, artist, year, thumb, cover_image, format, genres, styles, tracklist, labels, mediaCondition, sleeveCondition, catno, isbn } = req.body as AddToCollectionBody;
     const parsedCatno = parseIdentifier(catno, 'Catalog number', MAX_CATNO_LENGTH);
     const parsedIsbn = parseIdentifier(isbn, 'ISBN', MAX_ISBN_LENGTH);
     if (parsedCatno.error || parsedIsbn.error) {
@@ -654,18 +679,31 @@ export async function addToCollection(req: Request, res: Response) {
     // Find or create album
     let album = await Album.findOne({ discogsId });
     if (!album) {
+      // Discogs only serves remote images; keep a local copy so the cover
+      // survives a changed URL and can go into the CSV backup.
+      const localCover = await downloadCoverToLocal(cover_image || thumb, 'Discogs cover');
       album = new Album({
         discogsId,
         title,
-        artist: artist.replace(/\s\(\d+\)$/, ''),
+        artist: stripArtistSuffixes(artist),
         year,
-        thumb,
-        cover_image,
+        thumb: localCover || thumb,
+        cover_image: localCover || cover_image,
+        genres: genres || [],
         styles: styles || [],
         tracklist: tracklist || [],
         labels: labels || []
       });
       await album.save();
+    } else if (album.cover_image && /^https?:\/\//i.test(album.cover_image)) {
+      // Albums added before covers were copied locally still point at Discogs.
+      // Copy them once, on the next add, instead of on every read.
+      const localized = await downloadCoverToLocal(album.cover_image, 'Discogs cover');
+      if (localized !== album.cover_image) {
+        album.cover_image = localized;
+        album.thumb = localized;
+        await album.save();
+      }
     }
 
     // Check for duplicate
@@ -721,6 +759,8 @@ export async function deleteFromCollection(req: Request, res: Response) {
     }
 
     await removeUnusedUpload(itemToDelete.coverOverride, String(itemToDelete._id));
+    // A cover uploaded for a local edit belongs to this item alone.
+    await removeStoredCover(itemToDelete.albumOverrides?.cover_image);
 
     res.status(200).json({ message: 'Album removed from your collection.' });
   } catch (error) {
@@ -838,7 +878,7 @@ export async function updateCollectionItem(req: Request, res: Response) {
       return;
     }
 
-    res.status(200).json(updatedItem);
+    res.status(200).json(updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem);
   } catch (error) {
     logger.error({ err: error }, 'Error updating collection item');
     res.status(500).json({ message: 'Internal server error' });
@@ -867,11 +907,15 @@ export async function updateAlbumMetadata(req: Request, res: Response) {
       return;
     }
 
+    if (hasAlbumOverrides(item.albumOverrides)) {
+      res.status(409).json({ message: 'Restore local edits before editing shared metadata.' });
+      return;
+    }
     Object.assign(item.album, metadata.value, { lastEditedBy: req.user._id });
     await item.album.save();
 
     const updatedItem = await CollectionItem.findById(item._id).populate('album');
-    res.status(200).json(updatedItem);
+    res.status(200).json(updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem);
   } catch (error) {
     console.error('Error updating album metadata:', error);
     res.status(500).json({ message: 'Internal server error' });
@@ -916,7 +960,7 @@ export async function selectDiscogsCover(req: Request, res: Response) {
     await removeUnusedUpload(previousOverride, String(item._id));
 
     const updatedItem = await CollectionItem.findById(item._id).populate('album');
-    res.status(200).json(updatedItem);
+    res.status(200).json(updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem);
   } catch (error) {
     console.error('Error selecting Discogs cover:', error);
     res.status(500).json({ message: 'Unable to select the Discogs cover' });
@@ -936,7 +980,7 @@ export async function uploadCollectionCover(req: Request, res: Response) {
       return;
     }
     if (!await isValidImageFile(file.path)) {
-      await fs.unlink(file.path).catch(() => undefined);
+      await fs.promises.unlink(file.path).catch(() => undefined);
       res.status(400).json({ message: 'The uploaded file is not a valid JPEG, PNG, or WebP image' });
       return;
     }
@@ -946,7 +990,7 @@ export async function uploadCollectionCover(req: Request, res: Response) {
       user: req.user._id,
     });
     if (!item) {
-      await fs.unlink(file.path).catch(() => undefined);
+      await fs.promises.unlink(file.path).catch(() => undefined);
       res.status(404).json({ message: 'Item not found in your collection' });
       return;
     }
@@ -957,9 +1001,9 @@ export async function uploadCollectionCover(req: Request, res: Response) {
     await removeUnusedUpload(previousOverride, String(item._id));
 
     const updatedItem = await CollectionItem.findById(item._id).populate('album');
-    res.status(200).json(updatedItem);
+    res.status(200).json(updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem);
   } catch (error) {
-    if (file) await fs.unlink(file.path).catch(() => undefined);
+    if (file) await fs.promises.unlink(file.path).catch(() => undefined);
     console.error('Error uploading collection cover:', error);
     res.status(500).json({ message: 'Unable to upload the cover image' });
   }
@@ -987,7 +1031,7 @@ export async function clearCollectionCover(req: Request, res: Response) {
     await removeUnusedUpload(previousOverride, String(item._id));
 
     const updatedItem = await CollectionItem.findById(item._id).populate('album');
-    res.status(200).json(updatedItem);
+    res.status(200).json(updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem);
   } catch (error) {
     console.error('Error clearing collection cover:', error);
     res.status(500).json({ message: 'Unable to restore the default cover' });
@@ -1020,7 +1064,7 @@ export async function ignoreFormatVerificationAlert(req: Request, res: Response)
     item.formatVerification.ignoredAt = new Date();
     await item.save();
 
-    res.status(200).json(item);
+    res.status(200).json(applyAlbumOverrides(item));
   } catch (error) {
     logger.error({ err: error }, 'Error ignoring format verification alert');
     res.status(500).json({ message: 'Internal server error' });
@@ -1053,7 +1097,7 @@ export async function restoreFormatVerificationAlert(req: Request, res: Response
     item.formatVerification.ignoredAt = null;
     await item.save();
 
-    res.status(200).json(item);
+    res.status(200).json(applyAlbumOverrides(item));
   } catch (error) {
     logger.error({ err: error }, 'Error restoring format verification alert');
     res.status(500).json({ message: 'Internal server error' });
@@ -1089,31 +1133,19 @@ export async function rematchAlbum(req: Request, res: Response) {
     }
 
     const releaseData = await discogsRequest<DiscogsReleaseResponse>(`/releases/${newDiscogsId}`);
-    const cleanedTitle = cleanAlbumTitle(releaseData.title);
 
     // Update the album with new Discogs data
     const album = item.album as any;
     const previousDiscogsCover = item.coverOverride?.source === 'discogs' ? item.coverOverride : null;
+    const mapped = mapReleaseToAlbumUpdate(releaseData, album);
+    const localCover = await downloadCoverToLocal(mapped.cover_image || mapped.thumb, 'Discogs cover');
     album.discogsId = newDiscogsId;
-    album.title = cleanedTitle;
-    album.artist = (releaseData.artists?.map((a: any) => a.name).join(', ') || album.artist).replace(/\s\(\d+\)$/, '');
-    album.year = releaseData.year?.toString() || album.year;
-    album.cover_image = releaseData.images?.find((img: any) => img.type === 'primary')?.uri
-      || releaseData.images?.[0]?.uri
-      || album.cover_image;
-    album.thumb = releaseData.images?.[0]?.uri150 || album.thumb;
-    album.styles = releaseData.styles || album.styles;
-    album.tracklist = releaseData.tracklist?.map((t: any) => ({
-      position: t.position || '',
-      title: t.title || '',
-      duration: t.duration || '',
-      artist: t.artists?.map((a: any) => a.name).join(', ') || ''
-    })) || [];
-    album.labels = releaseData.labels?.map((l: any) => ({
-      name: l.name || '',
-      catno: l.catno || '',
-      discogsId: l.id
-    })) || [];
+    album.isManual = false;
+    Object.assign(album, {
+      ...mapped,
+      cover_image: localCover || mapped.cover_image,
+      thumb: localCover || mapped.thumb
+    });
 
     if (format?.name) {
       item.format = {
@@ -1129,12 +1161,15 @@ export async function rematchAlbum(req: Request, res: Response) {
       item.coverOverride = null;
     }
 
+    // Rematching replaces the edition, so edits made to the old one no longer apply.
+    await clearAlbumOverrides(item, album.cover_image);
+
     await album.save();
     await item.save();
 
     // Return the updated item
     const updatedItem = await CollectionItem.findById(itemId).populate('album');
-    res.status(200).json(updatedItem);
+    res.status(200).json(updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem);
   } catch (error: any) {
     logger.error({ err: error }, 'Error rematching album');
     if (error.response?.status === 404) {
@@ -1150,6 +1185,94 @@ export async function rematchAlbum(req: Request, res: Response) {
       res.status(409).json({ message: 'This album already exists in your collection' });
       return;
     }
+    res.status(500).json({ message: 'Internal server error' });
+  }
+}
+
+// ===== Album Refresh =====
+
+/** Album fields a refresh can change, in the order they are reported back. */
+const REFRESHABLE_ALBUM_FIELDS = ['title', 'artist', 'year', 'cover_image', 'thumb', 'genres', 'styles', 'tracklist', 'labels'] as const;
+
+/**
+ * Re-read a single album from its Discogs release and update what changed (title, artist, year,
+ * images, styles, tracklist, labels, and the format's details), the way the price sync does for prices.
+ * Everything that belongs to the user's copy is left alone: condition, notes, custom fields,
+ * added date, price, and the format itself. A tracklist or labels the release no longer lists are kept.
+ * Replies with the updated item and `changed`, the names of the fields that differed (empty = up to date).
+ * The album is shared with every user who owns that release, so they see the update too.
+ */
+export async function refreshItemFromDiscogs(req: Request, res: Response) {
+  try {
+    if (!req.user) {
+      res.status(401).json({ message: 'Unauthorized' });
+      return;
+    }
+
+    const { itemId } = req.params;
+    const item = await CollectionItem.findOne({ _id: itemId, user: req.user._id })
+      .populate<{ album: IAlbum }>('album');
+
+    if (!item) {
+      res.status(404).json({ message: 'Item not found in your collection' });
+      return;
+    }
+
+    const album = item.album;
+    if (!album || !album.discogsId) {
+      res.status(400).json({ message: 'Cannot refresh: No Discogs ID associated with this album' });
+      return;
+    }
+
+    const release = await discogsRequest<DiscogsReleaseResponse>(`/releases/${album.discogsId}`);
+    const fromRelease = mapReleaseToAlbumUpdate(release, album);
+    const localCover = await downloadCoverToLocal(fromRelease.cover_image || fromRelease.thumb, 'Discogs cover');
+    // A release that lists no tracks or labels is more likely incomplete data than a real removal.
+    const update = {
+      ...fromRelease,
+      cover_image: localCover || fromRelease.cover_image,
+      thumb: localCover || fromRelease.thumb,
+      tracklist: fromRelease.tracklist.length > 0 ? fromRelease.tracklist : album.tracklist,
+      labels: fromRelease.labels.length > 0 ? fromRelease.labels : album.labels
+    };
+
+    const changed = REFRESHABLE_ALBUM_FIELDS.filter(
+      field => JSON.stringify(update[field]) !== JSON.stringify(album.toObject()[field])
+    );
+    Object.assign(album, update);
+
+    const formatDetails = release.formats?.find(f => f.name.toLowerCase() === item.format.name.toLowerCase());
+    const descriptions = formatDetails?.descriptions || [];
+    const text = formatDetails?.text || '';
+    const formatChanged = !!formatDetails && (
+      text !== item.format.text || JSON.stringify(descriptions) !== JSON.stringify(item.format.descriptions)
+    );
+    if (formatChanged) {
+      item.format.descriptions = descriptions;
+      item.format.text = text;
+    }
+
+    // The refresh overwrites the local edits after the user confirmed it.
+    const overridesCleared = await clearAlbumOverrides(item, album.cover_image);
+
+    if (changed.length > 0) await album.save();
+    if (formatChanged || overridesCleared) await item.save();
+
+    const updatedItem = await CollectionItem.findById(itemId).populate('album');
+    res.status(200).json({
+      item: updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem,
+      changed: formatChanged ? [...changed, 'format'] : changed
+    });
+  } catch (error) {
+    if (axios.isAxiosError(error) && error.response?.status === 404) {
+      res.status(404).json({ message: 'Release not found on Discogs' });
+      return;
+    }
+    if (axios.isAxiosError(error) && error.response?.status === 429) {
+      res.status(429).json({ message: 'Too many requests! Please wait about 30 seconds before trying again.' });
+      return;
+    }
+    logger.error({ err: error }, 'Error refreshing album from Discogs');
     res.status(500).json({ message: 'Internal server error' });
   }
 }
@@ -1175,12 +1298,148 @@ export async function getStyles(req: Request, res: Response) {
 // ===== Manual Album Entry =====
 
 interface ManualAlbumBody {
-  title: string;
-  artist: string;
-  year?: string;
-  format: string;
-  catno?: string;
   isbn?: string;
+  title?: string;
+  artist?: string;
+  year?: string;
+  format?: string;
+  /** Free-text label name; the catalog number is a separate field. */
+  label?: string;
+  catno?: string;
+  /** Broad Discogs genres, comma- or semicolon-separated. */
+  genres?: string;
+  /** Finer Discogs styles, comma- or semicolon-separated. */
+  styles?: string;
+  /** Hand-entered value in USD. */
+  value?: string;
+  /** JSON array of { position, title, duration, artist }. */
+  tracklist?: string;
+  /** JSON object of custom field id -> value, from the form's own fields. */
+  customFields?: string;
+  /** Optional condition grades of this user's copy. */
+  mediaCondition?: string;
+  sleeveCondition?: string;
+  /** 'true' clears the existing cover during an edit. */
+  removeCover?: string;
+}
+
+function trimmedString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function parseManualList(raw: unknown): string[] {
+  const value = trimmedString(raw);
+  if (!value) return [];
+  return Array.from(new Set(
+    value.split(/[,;]/).map(part => part.trim()).filter(Boolean)
+  ));
+}
+
+function parseManualLabels(rawLabel: unknown, rawCatno: unknown): ILabel[] {
+  const name = trimmedString(rawLabel);
+  if (!name) return [];
+  return [{ name, catno: trimmedString(rawCatno) }];
+}
+
+/** `null` means malformed input; an array (possibly empty) is valid. */
+function parseManualTracklist(raw: unknown): ITrack[] | null {
+  const value = trimmedString(raw);
+  if (!value) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+
+  return parsed
+    .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    .map(entry => ({
+      position: trimmedString(entry.position),
+      title: trimmedString(entry.title),
+      duration: trimmedString(entry.duration),
+      artist: trimmedString(entry.artist)
+    }))
+    .filter(track => track.position || track.title || track.duration || track.artist);
+}
+
+/**
+ * `undefined` when the field was not sent, `null` when it should be cleared.
+ * Throws on malformed amounts so the caller can reply with a 400.
+ */
+function parseManualValue(raw: unknown): number | null | undefined {
+  if (raw === undefined) return undefined;
+  const value = trimmedString(raw);
+  if (!value) return null;
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount < 0) {
+    throw new Error('Value must be a valid positive number');
+  }
+  return Math.round(amount * 100) / 100;
+}
+
+/**
+ * Custom field values arrive as a JSON object from the manual form, keyed by
+ * definition id. `null` means malformed input; blank values are dropped so the
+ * saved map only holds actual answers.
+ */
+function parseManualCustomFields(raw: unknown): Record<string, string> | null {
+  const value = trimmedString(raw);
+  if (!value) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+
+  const values: Record<string, string> = {};
+  for (const [fieldId, fieldValue] of Object.entries(parsed as Record<string, unknown>)) {
+    if (typeof fieldValue !== 'string') return null;
+    const trimmed = fieldValue.trim();
+    if (trimmed) values[fieldId] = trimmed;
+  }
+  return values;
+}
+
+function manualCoverPath(file: Express.Multer.File | undefined): string {
+  return file ? `/uploads/covers/${file.filename}` : '';
+}
+
+/** Keep the uploads directory tidy when a manual cover is replaced or cleared. */
+async function removeStoredCover(coverPath: string | null | undefined): Promise<void> {
+  if (!coverPath || !coverPath.startsWith('/uploads/covers/')) return;
+  const filename = path.basename(coverPath);
+  try {
+    await fs.promises.unlink(path.join(COVERS_DIR, filename));
+  } catch (err) {
+    logger.warn({ err, coverPath }, '[ManualAlbum] Could not remove old cover');
+  }
+}
+
+/**
+ * Drop every local album edit and return whether there was one. The cover the
+ * user uploaded is deleted unless the shared album now uses the same file.
+ * The caller saves the collection item.
+ */
+async function clearAlbumOverrides(
+  item: { albumOverrides?: IAlbumOverrides | null; locallyModified?: boolean },
+  baseCover: string | null | undefined
+): Promise<boolean> {
+  if (!hasAlbumOverrides(item.albumOverrides) && !item.locallyModified) return false;
+
+  const overrideCover = item.albumOverrides?.cover_image;
+  if (overrideCover && overrideCover !== baseCover) {
+    await removeStoredCover(overrideCover);
+  }
+
+  item.albumOverrides = null;
+  item.locallyModified = false;
+  return true;
 }
 
 export async function addManualAlbum(req: Request, res: Response) {
@@ -1188,57 +1447,83 @@ export async function addManualAlbum(req: Request, res: Response) {
   let uploadedFileWasPersisted = false;
   const discardUploadedFile = async () => {
     if (file && !uploadedFileWasPersisted) {
-      await fs.unlink(file.path).catch(() => undefined);
+      await fs.promises.unlink(file.path).catch(() => undefined);
     }
   };
 
   try {
     if (!req.user) {
-      await discardUploadedFile();
       res.status(401).json({ message: 'Unauthorized' });
       return;
     }
 
-    const { title, artist, year, format, catno, isbn } = req.body as ManualAlbumBody;
+    const body = req.body as ManualAlbumBody;
+    const title = trimmedString(body.title);
+    const artist = trimmedString(body.artist);
+    const format = trimmedString(body.format);
 
     // Validate required fields
     if (!title || !artist || !format) {
-      await discardUploadedFile();
       res.status(400).json({ message: 'Title, artist, and format are required' });
       return;
     }
 
-    const parsedCatno = parseIdentifier(catno, 'Catalog number', MAX_CATNO_LENGTH);
-    const parsedIsbn = parseIdentifier(isbn, 'ISBN', MAX_ISBN_LENGTH);
+    const parsedCatno = parseIdentifier(body.catno, 'Catalog number', MAX_CATNO_LENGTH);
+    const parsedIsbn = parseIdentifier(body.isbn, 'ISBN', MAX_ISBN_LENGTH);
     if (parsedCatno.error || parsedIsbn.error) {
-      await discardUploadedFile();
       res.status(400).json({ message: parsedCatno.error || parsedIsbn.error });
       return;
     }
 
-    // Handle cover image if uploaded
-    let coverImagePath = '';
-    if (file) {
-      if (!await isValidImageFile(file.path)) {
-        await fs.unlink(file.path).catch(() => undefined);
-        res.status(400).json({ message: 'The uploaded file is not a valid JPEG, PNG, or WebP image' });
-        return;
-      }
-      // The file path is relative to the uploads directory
-      coverImagePath = `/uploads/covers/${file.filename}`;
+    if (file && !await isValidImageFile(file.path)) {
+      res.status(400).json({ message: 'The uploaded file is not a valid JPEG, PNG, or WebP image' });
+      return;
     }
+
+    const tracklist = parseManualTracklist(body.tracklist);
+    if (tracklist === null) {
+      res.status(400).json({ message: 'Tracklist must be a valid list of tracks' });
+      return;
+    }
+
+    let manualValue: number | null;
+    try {
+      manualValue = parseManualValue(body.value) ?? null;
+    } catch {
+      res.status(400).json({ message: 'Value must be a valid positive number' });
+      return;
+    }
+
+    const customFields = parseManualCustomFields(body.customFields);
+    if (customFields === null) {
+      res.status(400).json({ message: 'Custom fields must be a valid object' });
+      return;
+    }
+
+    const customFieldValidation = await validateCustomFieldValues(
+      req.user._id.toString(),
+      customFields
+    );
+    if (!customFieldValidation.valid) {
+      res.status(400).json({ message: customFieldValidation.error });
+      return;
+    }
+
+    // Handle cover image if uploaded
+    const coverImagePath = manualCoverPath((req as any).file as Express.Multer.File | undefined);
 
     // Create manual album
     const album = new Album({
       isManual: true,
-      title: title.trim(),
-      artist: artist.trim(),
-      year: year?.trim() || '',
+      title,
+      artist,
+      year: trimmedString(body.year),
       thumb: coverImagePath,
       cover_image: coverImagePath,
-      styles: [],
-      tracklist: [],
-      labels: []
+      genres: parseManualList(body.genres),
+      styles: parseManualList(body.styles),
+      tracklist,
+      labels: parseManualLabels(body.label, body.catno)
     });
     await album.save();
     uploadedFileWasPersisted = Boolean(file);
@@ -1254,6 +1539,8 @@ export async function addManualAlbum(req: Request, res: Response) {
       },
       catno: parsedCatno.value,
       isbn: parsedIsbn.value,
+      manualValue,
+      customFields: customFieldValidation.sanitized ?? {}
     });
     await newItem.save();
 
@@ -1263,8 +1550,354 @@ export async function addManualAlbum(req: Request, res: Response) {
       album: album
     });
   } catch (error) {
+    logger.error({ err: error }, 'Error adding manual album');
+    res.status(500).json({ message: 'Internal server error' });
+  } finally {
     await discardUploadedFile();
-    console.error('Error adding manual album:', error);
+  }
+}
+
+/**
+ * Edit a hand-added album and the user's copy of it: title, artist, year,
+ * format, label, genres, styles, value, tracklist and cover. Discogs albums are left
+ * alone — their metadata is refreshed or rematched, never hand-edited.
+ */
+export async function updateManualAlbum(req: Request, res: Response) {
+  try {
+    if (!req.user) {
+      res.status(401).json({ message: 'Unauthorized' });
+      return;
+    }
+
+    const { itemId } = req.params;
+    const item = await CollectionItem.findOne({ _id: itemId, user: req.user._id })
+      .populate<{ album: IAlbum }>('album');
+
+    if (!item) {
+      res.status(404).json({ message: 'Item not found in your collection' });
+      return;
+    }
+
+    const album = item.album;
+    if (!album || !album.isManual) {
+      res.status(400).json({ message: 'Only manually added albums can be edited' });
+      return;
+    }
+
+    const body = req.body as ManualAlbumBody;
+    const title = body.title !== undefined ? trimmedString(body.title) : album.title;
+    const artist = body.artist !== undefined ? trimmedString(body.artist) : album.artist;
+    const format = body.format !== undefined ? trimmedString(body.format) : item.format.name;
+
+    if (!title || !artist || !format) {
+      res.status(400).json({ message: 'Title, artist, and format are required' });
+      return;
+    }
+
+    if (body.tracklist !== undefined) {
+      const tracklist = parseManualTracklist(body.tracklist);
+      if (tracklist === null) {
+        res.status(400).json({ message: 'Tracklist must be a valid list of tracks' });
+        return;
+      }
+      album.tracklist = tracklist;
+    }
+
+    if (body.value !== undefined) {
+      try {
+        item.manualValue = parseManualValue(body.value) ?? null;
+      } catch {
+        res.status(400).json({ message: 'Value must be a valid positive number' });
+        return;
+      }
+    }
+
+    if (body.customFields !== undefined) {
+      const customFields = parseManualCustomFields(body.customFields);
+      if (customFields === null) {
+        res.status(400).json({ message: 'Custom fields must be a valid object' });
+        return;
+      }
+
+      const validation = await validateCustomFieldValues(req.user._id.toString(), customFields);
+      if (!validation.valid) {
+        res.status(400).json({ message: validation.error });
+        return;
+      }
+
+      item.customFields = new Map(Object.entries(validation.sanitized ?? {}));
+    }
+
+    if (body.mediaCondition !== undefined) {
+      item.mediaCondition = trimmedString(body.mediaCondition) || undefined;
+    }
+    if (body.sleeveCondition !== undefined) {
+      item.sleeveCondition = trimmedString(body.sleeveCondition) || undefined;
+    }
+
+    if (body.title !== undefined) album.title = title;
+    if (body.artist !== undefined) album.artist = artist;
+    if (body.year !== undefined) album.year = trimmedString(body.year);
+    if (body.genres !== undefined) album.genres = parseManualList(body.genres);
+    if (body.styles !== undefined) album.styles = parseManualList(body.styles);
+    if (body.label !== undefined) album.labels = parseManualLabels(body.label, body.catno);
+
+    if (body.format !== undefined && format !== item.format.name) {
+      item.format = { name: format, descriptions: [], text: format };
+    }
+
+    const file = (req as any).file as Express.Multer.File | undefined;
+    const previousCover = item.coverOverride;
+    if (previousCover && (file || trimmedString(body.removeCover) === 'true')) {
+      item.coverOverride = null;
+    }
+    if (file) {
+      const newCover = manualCoverPath(file);
+      await removeStoredCover(album.cover_image);
+      album.cover_image = newCover;
+      album.thumb = newCover;
+    } else if (trimmedString(body.removeCover) === 'true') {
+      await removeStoredCover(album.cover_image);
+      album.cover_image = '';
+      album.thumb = '';
+    }
+
+    await album.save();
+    await item.save();
+    if (previousCover && !item.coverOverride) await removeUnusedUpload(previousCover);
+
+    const updatedItem = await CollectionItem.findById(item._id).populate('album');
+    res.status(200).json({ message: 'Manual album updated!', item: updatedItem });
+  } catch (error) {
+    logger.error({ err: error }, 'Error updating manual album');
+    res.status(500).json({ message: 'Internal server error' });
+  }
+}
+
+// ===== Discogs Album Local Edits =====
+
+interface DiscogsAlbumBody {
+  title?: string;
+  artist?: string;
+  year?: string;
+  /** The pressing type on this user's copy (Vinyl, CD, ...). */
+  format?: string;
+  /** Free-text label name; the catalog number is a separate field. */
+  label?: string;
+  catno?: string;
+  /** Broad Discogs genres, comma- or semicolon-separated. */
+  genres?: string;
+  /** Finer Discogs styles, comma- or semicolon-separated. */
+  styles?: string;
+  /** JSON array of { position, title, duration, artist }. */
+  tracklist?: string;
+  /** JSON object of custom field id -> value, as in the manual edit form. */
+  customFields?: string;
+  /** Optional condition grades of this user's copy. */
+  mediaCondition?: string;
+  sleeveCondition?: string;
+  /** 'true' clears the album cover for this user. */
+  removeCover?: string;
+}
+
+/**
+ * Edit the metadata of a Discogs album on this user's copy only. The shared
+ * Album document belongs to every user who owns the release, so the changes are
+ * stored as albumOverrides on the collection item and laid over the album when
+ * the item is read. Item-level data (format and custom fields) is saved on the
+ * user's copy alongside those overrides.
+ */
+export async function updateDiscogsAlbum(req: Request, res: Response) {
+  try {
+    if (!req.user) {
+      res.status(401).json({ message: 'Unauthorized' });
+      return;
+    }
+
+    const { itemId } = req.params;
+    const item = await CollectionItem.findOne({ _id: itemId, user: req.user._id })
+      .populate<{ album: IAlbum }>('album');
+
+    if (!item) {
+      res.status(404).json({ message: 'Item not found in your collection' });
+      return;
+    }
+
+    const album = item.album;
+    if (!album) {
+      res.status(404).json({ message: 'Album not found' });
+      return;
+    }
+    if (album.isManual) {
+      res.status(400).json({ message: 'Manual albums are edited with the manual album endpoint' });
+      return;
+    }
+
+    const body = req.body as DiscogsAlbumBody;
+    const base = album.toObject() as IAlbum;
+    const current = mergeAlbumOverrides(base, item.albumOverrides);
+    const desired: IAlbumOverrides = {};
+
+    if (body.title !== undefined) {
+      const title = trimmedString(body.title);
+      if (!title) {
+        res.status(400).json({ message: 'Title is required' });
+        return;
+      }
+      desired.title = title;
+    }
+
+    if (body.artist !== undefined) {
+      const artist = trimmedString(body.artist);
+      if (!artist) {
+        res.status(400).json({ message: 'Artist is required' });
+        return;
+      }
+      desired.artist = artist;
+    }
+
+    if (body.year !== undefined) desired.year = trimmedString(body.year);
+
+    if (body.format !== undefined) {
+      const format = trimmedString(body.format);
+      if (!format) {
+        res.status(400).json({ message: 'Format is required' });
+        return;
+      }
+      if (format !== item.format.name) {
+        item.format = { name: format, descriptions: [], text: format };
+        // The old verification compared the previous pressing with Discogs.
+        item.formatVerification = null;
+      }
+    }
+
+    if (body.customFields !== undefined) {
+      const customFields = parseManualCustomFields(body.customFields);
+      if (customFields === null) {
+        res.status(400).json({ message: 'Custom fields must be a valid object' });
+        return;
+      }
+
+      const validation = await validateCustomFieldValues(req.user._id.toString(), customFields);
+      if (!validation.valid) {
+        res.status(400).json({ message: validation.error });
+        return;
+      }
+
+      item.customFields = new Map(Object.entries(validation.sanitized ?? {}));
+    }
+
+    if (body.mediaCondition !== undefined) {
+      item.mediaCondition = trimmedString(body.mediaCondition) || undefined;
+    }
+    if (body.sleeveCondition !== undefined) {
+      item.sleeveCondition = trimmedString(body.sleeveCondition) || undefined;
+    }
+
+    if (body.genres !== undefined) desired.genres = parseManualList(body.genres);
+    if (body.styles !== undefined) desired.styles = parseManualList(body.styles);
+
+    if (body.tracklist !== undefined) {
+      const tracklist = parseManualTracklist(body.tracklist);
+      if (tracklist === null) {
+        res.status(400).json({ message: 'Tracklist must be a valid list of tracks' });
+        return;
+      }
+      desired.tracklist = tracklist;
+    }
+
+    if (body.label !== undefined || body.catno !== undefined) {
+      const name = trimmedString(body.label);
+      const catno = trimmedString(body.catno);
+      const currentLabels = current.labels || [];
+      const first = currentLabels[0];
+      const rest = currentLabels.slice(1);
+
+      if (name) {
+        const label: ILabel = { name, catno };
+        // Keep the Discogs id when the edited label is still the same one, so
+        // the label link keeps working.
+        if (first && first.name === name && first.catno === catno && first.discogsId !== undefined) {
+          label.discogsId = first.discogsId;
+        }
+        desired.labels = [label, ...rest];
+      } else {
+        desired.labels = rest;
+      }
+    }
+
+    const file = (req as any).file as Express.Multer.File | undefined;
+    if (file) {
+      const newCover = manualCoverPath(file);
+      const previousOverrideCover = item.albumOverrides?.cover_image;
+      if (previousOverrideCover && previousOverrideCover !== base.cover_image && previousOverrideCover !== newCover) {
+        await removeStoredCover(previousOverrideCover);
+      }
+      desired.cover_image = newCover;
+      desired.thumb = newCover;
+    } else if (trimmedString(body.removeCover) === 'true') {
+      const previousOverrideCover = item.albumOverrides?.cover_image;
+      if (previousOverrideCover && previousOverrideCover !== base.cover_image) {
+        await removeStoredCover(previousOverrideCover);
+      }
+      desired.cover_image = '';
+      desired.thumb = '';
+    }
+
+    // A cover explicitly changed in the local editor supersedes the copy's previous selection.
+    const previousCover = item.coverOverride;
+    if (desired.cover_image !== undefined) item.coverOverride = null;
+    const overrides = buildAlbumOverrides(base, item.albumOverrides, desired);
+    item.albumOverrides = overrides;
+    item.locallyModified = hasAlbumOverrides(overrides);
+    await item.save();
+    if (previousCover && !item.coverOverride) await removeUnusedUpload(previousCover);
+
+    const updatedItem = await CollectionItem.findById(item._id).populate('album');
+    res.status(200).json({
+      message: 'Album updated!',
+      item: updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem
+    });
+  } catch (error) {
+    logger.error({ err: error }, 'Error updating Discogs album');
+    res.status(500).json({ message: 'Internal server error' });
+  }
+}
+
+/** Drop this user's local edits and show the shared Discogs album again. */
+export async function restoreDiscogsAlbum(req: Request, res: Response) {
+  try {
+    if (!req.user) {
+      res.status(401).json({ message: 'Unauthorized' });
+      return;
+    }
+
+    const { itemId } = req.params;
+    const item = await CollectionItem.findOne({ _id: itemId, user: req.user._id })
+      .populate<{ album: IAlbum }>('album');
+
+    if (!item) {
+      res.status(404).json({ message: 'Item not found in your collection' });
+      return;
+    }
+
+    const album = item.album;
+    if (!album || album.isManual) {
+      res.status(400).json({ message: 'Only Discogs albums have Discogs data to restore' });
+      return;
+    }
+
+    const restored = await clearAlbumOverrides(item, album.cover_image);
+    if (restored) await item.save();
+
+    const updatedItem = await CollectionItem.findById(item._id).populate('album');
+    res.status(200).json({
+      message: restored ? 'Discogs data restored' : 'No local changes to restore',
+      item: updatedItem ? applyAlbumOverrides(updatedItem) : updatedItem,
+      restored
+    });
+  } catch (error) {
+    logger.error({ err: error }, 'Error restoring Discogs album');
     res.status(500).json({ message: 'Internal server error' });
   }
 }

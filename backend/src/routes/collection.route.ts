@@ -16,13 +16,17 @@ import {
     rematchAlbum,
     getStyles,
     addManualAlbum,
+    updateManualAlbum,
     getCollectionSyncInfo,
+    getCollectionValueHistory,
     syncItemPrice,
     updateAlbumMetadata,
     selectDiscogsCover,
     uploadCollectionCover,
     clearCollectionCover,
-    getCollectionValueHistory
+    refreshItemFromDiscogs,
+    updateDiscogsAlbum,
+    restoreDiscogsAlbum
 } from '../controllers/collection.controller';
 import protectRoute from '../middlewares/protectRoute.middleware';
 import { csvUpload, uploadCover } from '../middlewares/upload.middleware';
@@ -44,6 +48,11 @@ router.get('/value-history', protectRoute, getCollectionValueHistory);
 
 // Manual album entry (must be before /:itemId to avoid route conflicts)
 router.post('/manual', protectRoute, uploadCover, addManualAlbum);
+router.put('/:itemId/manual', protectRoute, uploadCover, updateManualAlbum);
+
+// Local edits to a Discogs album (per-user, never on the shared Album document)
+router.put('/:itemId/album', protectRoute, uploadCover, updateDiscogsAlbum);
+router.post('/:itemId/album/restore', protectRoute, restoreDiscogsAlbum);
 
 // Collection CRUD
 router.post('/', protectRoute, addToCollection);
@@ -57,6 +66,7 @@ router.delete('/:itemId/cover', protectRoute, clearCollectionCover);
 router.post('/:itemId/ignore-format-alert', protectRoute, ignoreFormatVerificationAlert);
 router.post('/:itemId/restore-format-alert', protectRoute, restoreFormatVerificationAlert);
 router.post('/:itemId/sync-price', protectRoute, syncItemPrice);
+router.post('/:itemId/refresh', protectRoute, refreshItemFromDiscogs);
 router.post('/:itemId/rematch', protectRoute, rematchAlbum);
 router.delete('/:itemId', protectRoute, deleteFromCollection);
 
